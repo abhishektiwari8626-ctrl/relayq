@@ -34,6 +34,7 @@ class WorkerProcess:
             [sys.executable, Path(__file__).with_name("worker_process.py")],
             env=os.environ | {"DATABASE_URL": dsn} | {k: str(v) for k, v in settings.items()},
             stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
             # Lets Windows deliver Ctrl+Break to this process and not to pytest.
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0,
@@ -45,12 +46,14 @@ class WorkerProcess:
         for line in self._process.stdout:
             self.lines.append(line.strip())
 
-    async def said(self, line):
+    async def said(self, start):
+        """Wait for a line of output, handler event or log message, that begins like this."""
+
         async def check():
             dead = self.exit_code is not None  # look before reading the last lines
-            if line in self.lines:
+            if any(line.startswith(start) for line in self.lines):
                 return True
-            assert not dead, f"worker exited with {self.exit_code} before saying {line!r}"
+            assert not dead, f"worker exited with {self.exit_code} before saying {start!r}"
 
         await eventually(check)
 
@@ -75,6 +78,7 @@ class WorkerProcess:
         self._process.wait()
         self._reader.join(5)
         self._process.stdout.close()
+        print("--- worker output", *self.lines, sep="\n")  # pytest shows it if the test failed
 
 
 class CrashablePostgres:

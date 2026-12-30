@@ -134,8 +134,10 @@ async def test_t12_worker_survives_a_postgresql_crash(crashable_postgres, start_
         worker = start_worker(db.dsn, LEASE_SECONDS=60)
         await worker.said(f"started {in_flight}")
         db.crash()
-    # The job finishes while there is no database to record it in.
+    # The job finishes while there is no database to record it in. Bringing the
+    # database back before the first try has failed would not test the retry.
     await worker.said(f"finished {in_flight}")
+    await worker.said(f"job {in_flight}: could not record the result yet")
     db.start()
 
     async with await psycopg.AsyncConnection.connect(db.dsn, autocommit=True) as conn:
