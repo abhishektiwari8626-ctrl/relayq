@@ -23,6 +23,7 @@ anyio_mode = "auto"
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["SPEC.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF"]
