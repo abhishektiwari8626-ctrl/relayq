@@ -1,0 +1,25 @@
+name: relayq
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: relayq
+      POSTGRES_DB: relayq
+      # Local development only: no password to leak, and the port below is
+      # reachable from this machine alone. Never deploy with this setting.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h forces TCP: during first start the image runs a temporary server
+      # that only listens on the Unix socket, and that one is not ready for us.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "relayq", "-d", "relayq"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  pgdata:
