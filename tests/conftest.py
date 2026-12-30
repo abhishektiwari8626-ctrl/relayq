@@ -12,6 +12,7 @@ import psycopg
 import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from support import CrashablePostgres, WorkerProcess
 
 from relayq.cli import migrate
 
@@ -49,6 +50,30 @@ def dsn(migrated_database):
 async def conn(dsn):
     async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn:
         yield conn
+
+
+@pytest.fixture
+def start_worker():
+    """Starts worker processes and makes sure none of them outlives the test."""
+    started = []
+
+    def start(dsn, **settings):
+        started.append(WorkerProcess(dsn, **settings))
+        return started[-1]
+
+    yield start
+    for process in started:
+        process.close()
+
+
+@pytest.fixture
+def crashable_postgres():
+    server = CrashablePostgres()
+    try:
+        migrate(server.dsn)
+        yield server
+    finally:
+        server.close()
 
 
 def _temporary_database():
