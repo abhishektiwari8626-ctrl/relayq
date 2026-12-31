@@ -14,7 +14,7 @@ message, the reason is on the event's page in the dashboard.
 
    ```
    curl "$RELAYQ/v1/endpoints" -H "Authorization: Bearer $API_KEY" \
-     --json '{"url": "https://discord.com/api/webhooks/..."}'
+     --json '{"url": "https://discord.com/api/webhooks/...", "event_types": ["deploy.*"]}'
    ```
 
 3. Send something:
@@ -34,5 +34,5 @@ tries again. Sending the same request twice with the same key posts only once.
 A message can still appear twice in one case: Discord received it, but the worker crashed
 before it could record that. Discord does not look at `webhook-id`, so it cannot tell.
 
-Every event goes to every enabled endpoint, so give Discord a relayq of its own if you also
-deliver events that do not belong in the channel.
+`event_types` keeps everything else out of the channel. Without it, the channel gets every
+event.

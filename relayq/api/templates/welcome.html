@@ -30,11 +30,11 @@
 
 <section class="wide proof-of" aria-labelledby="proof">
   <h2 id="proof">The real one had a harder day</h2>
-  <p class="lead">A test sent 18,000 events through relayq. Meanwhile it killed 165 workers, froze 30 and crashed the database 6 times. Every single event arrived.</p>
-  <canvas id="dots" data-all="18000" data-twice="3029" role="img" aria-label="18,000 dots, one for each event. 14,971 arrived once, 3,029 arrived more than once and none were lost."></canvas>
+  <p class="lead">A test sent 18,000 events through relayq. Meanwhile it killed 159 workers, froze 30 and crashed the database 6 times. Every single event arrived, and only where it belonged.</p>
+  <canvas id="dots" data-all="18000" data-twice="2778" role="img" aria-label="18,000 dots, one for each event. 15,222 arrived once, 2,778 arrived more than once and none were lost."></canvas>
   <ul class="legend">
-    <li><span class="swatch once"></span>14,971 arrived once</li>
-    <li><span class="swatch twice"></span>3,029 arrived more than once</li>
+    <li><span class="swatch once"></span>15,222 arrived once</li>
+    <li><span class="swatch twice"></span>2,778 arrived more than once</li>
     <li><span class="swatch none"></span>0 lost</li>
   </ul>
   <p class="aside">Why more than once? A worker can die after the receiver got the webhook, but before anybody wrote that down. Then relayq sends it again with the same id, so the receiver can ignore it. <a href="{{ SOURCE }}/blob/main/docs/chaos.md">How the test works</a></p>
@@ -62,7 +62,7 @@
 <section class="stage run" aria-labelledby="run">
   <div>
     <h2 id="run">Now crash a real one</h2>
-    <p>You need Docker and <a href="https://docs.astral.sh/uv/">uv</a>. The last command prints an address, a key and how to kill each worker.</p>
+    <p>You need Docker and <a href="https://docs.astral.sh/uv/">uv</a>. The last command prints an address, a key and how to kill each worker. It plays three customers, each with a receiver of their own.</p>
     <p>relayq is new, and nobody runs it in production yet.</p>
   </div>
   <div class="commands">
