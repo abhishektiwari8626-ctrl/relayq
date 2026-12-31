@@ -36,8 +36,14 @@ async def healthy(conn):
     return conn
 
 
-async def failed_checks(conn, received=("evt_1", "evt_2")):
-    results = await check(conn, events=EVENTS, received=Counter(received), harmful_jobs=2)
+async def failed_checks(conn, received=("evt_1", "evt_2"), accepted=((1, 1), (2, 2))):
+    results = await check(
+        conn,
+        events=EVENTS,
+        received=Counter(received),
+        accepted=set(accepted),
+        harmful_jobs=2,
+    )
     return {r.name: r.found for r in results if not r.ok}
 
 
@@ -77,11 +83,24 @@ async def test_healthy_result_passes_and_duplicates_are_allowed(healthy):
 )
 async def test_each_kind_of_damage_is_noticed(healthy, damage, expected):
     await healthy.execute(damage)
-    assert await failed_checks(healthy) == expected
+    # Without the workers' own records, which would notice some of these as well.
+    assert await failed_checks(healthy, accepted=()) == expected
 
 
 async def test_event_the_receiver_never_got_is_noticed(healthy):
     assert await failed_checks(healthy, ["evt_1"]) == {"Normal jobs the receiver never got": 1}
+
+
+async def test_write_accepted_from_a_zombie_is_noticed(healthy):
+    # Worker A was told "accepted" for fence 1 of job 2, which had expired. The final
+    # state of the job looks perfect, so only the worker's own log can reveal this.
+    zombie = await failed_checks(healthy, accepted=[(1, 1), (2, 1), (2, 2)])
+    assert zombie == {"Completions accepted without holding the lease": 1}
+
+
+async def test_completion_the_worker_could_not_log_is_fine(healthy):
+    # Killed after the commit and before the log line.
+    assert await failed_checks(healthy, accepted=[(1, 1)]) == {}
 
 
 async def test_receiver_records_what_it_accepted_and_only_that():

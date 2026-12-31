@@ -6,7 +6,7 @@ import random
 
 import httpx
 
-from relayq.queue import worker
+from relayq.queue import queue, worker
 
 client = httpx.AsyncClient(timeout=15)
 
@@ -29,7 +29,16 @@ async def kills_worker(job):
     os._exit(1)
 
 
+async def complete_and_log(conn, job_id, fence, complete=queue.complete):
+    """The real complete(), plus a line that chaos/run.py checks afterwards."""
+    accepted = await complete(conn, job_id, fence)
+    if accepted:
+        print(f"accepted {job_id} {fence}", flush=True)
+    return accepted
+
+
 if __name__ == "__main__":
+    queue.complete = complete_and_log
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     worker.run(
         os.environ["DATABASE_URL"],

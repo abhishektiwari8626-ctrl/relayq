@@ -1,7 +1,7 @@
 """What must be true once the queue is empty again, however bad the run was.
 
-The checks read the final database and the receiver's own list. They do not trust
-anything a worker says about itself.
+The checks compare three independent records: the final database, the receiver's own
+list, and what the database told each worker at the time.
 """
 
 from collections import Counter
@@ -23,9 +23,19 @@ class Result:
 
 
 async def check(
-    conn: AsyncConnection, *, events: Set[str], received: Counter[str], harmful_jobs: int
+    conn: AsyncConnection,
+    *,
+    events: Set[str],
+    received: Counter[str],
+    accepted: Set[tuple[int, int]],
+    harmful_jobs: int,
 ) -> list[Result]:
-    """`events` are the ids of all normal jobs, `received` what the receiver accepted."""
+    """Compare what should have happened with what did.
+
+    `events` are the ids of all normal jobs and `received` is what the receiver took.
+    `accepted` holds the (job id, fence) of every completion that a worker was told
+    had been accepted.
+    """
 
     async def count(query: str) -> int:
         [number] = await (await conn.execute(query)).fetchone()
@@ -35,6 +45,8 @@ async def check(
         "SELECT dedupe_key FROM jobs WHERE kind = 'deliver' AND state = 'succeeded'"
     )
     succeeded = {key for (key,) in await cur.fetchall()}
+    cur = await conn.execute("SELECT job_id, fence FROM job_attempts WHERE outcome = 'succeeded'")
+    rightful = set(await cur.fetchall())
     # Compared with our own list of events, so a job that vanished counts as well.
     return [
         Result("Normal jobs not `succeeded`", len(events - succeeded), 0),
@@ -55,6 +67,9 @@ async def check(
             ),
             0,
         ),
+        # A wrongly accepted zombie leaves a job that looks perfect, credited to the new
+        # owner. Only the zombie's own record of the answer gives it away.
+        Result("Completions accepted without holding the lease", len(accepted - rightful), 0),
         Result(
             "Attempts left without an outcome",
             await count("SELECT count(*) FROM job_attempts WHERE outcome IS NULL"),

@@ -228,6 +228,18 @@ async def enqueue_through_crashes(dsn: str, jobs: list[tuple[str, str]], seconds
         await conn.close()
 
 
+def accepted_completions(logs: Path) -> set[tuple[int, int]]:
+    """The (job id, fence) of every completion any worker, dead or alive, had accepted."""
+    accepted = set()
+    for log in logs.iterdir():
+        for line in log.read_text(errors="replace").splitlines(keepends=True):
+            words = line.split()
+            # A worker killed while writing leaves half a line, without the line end.
+            if line.endswith("\n") and len(words) == 3 and words[0] == "accepted":
+                accepted.add((int(words[1]), int(words[2])))
+    return accepted
+
+
 async def wait_until_empty(conn: AsyncConnection) -> bool:
     give_up = time.monotonic() + DRAIN_TIMEOUT
     while time.monotonic() < give_up:
@@ -281,6 +293,7 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
                     conn,
                     events=events,
                     received=receiver.received,
+                    accepted=accepted_completions(logs),
                     harmful_jobs=ALWAYS_FAIL + KILL_WORKER,
                 )
                 cur = await conn.execute(
