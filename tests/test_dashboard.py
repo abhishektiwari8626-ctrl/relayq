@@ -85,7 +85,7 @@ async def test_sessions_cannot_be_forged_or_kept_for_ever(dsn, cookie):
     async with api(dsn, key=None) as client:
         session = {"cookie": f"relayq_session={cookie}"}
         assert (await client.get("/live", headers=session)).status_code == 303
-        assert 'id="handover" class="story"' in (await client.get("/", headers=session)).text
+        assert 'id="crash"' in (await client.get("/", headers=session)).text
 
 
 # --- The product page --------------------------------------------------------

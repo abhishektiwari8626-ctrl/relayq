@@ -1,4 +1,4 @@
-// Draws who held which job, and when. Workers are lanes and jobs are batons. Yellow bars are
+// Draws who held which job, and when. Workers are lanes and jobs are batons. Blue bars are
 // running, and the thin line after "now" is the time the worker has left to renew its lease.
 // When a worker dies, those lines run out and its jobs move to another lane.
 //
@@ -140,7 +140,7 @@ export class Track {
         lane.append(fill);
       }
       lane.append(el("line", { class: "lane-line", x1: 0, x2: width, y1: laneTop, y2: laneTop }));
-      lane.append(el("text", { class: "lane-name", x: gutter, y: laneTop + 27 }, own[0].name));
+      lane.append(el("text", { class: "lane-name", x: gutter, y: laneTop + 26 }, own[0].name));
       const note = gone ? "went silent" : running ? count(running, "job") : "idle";
       lane.append(el("text", { class: "lane-note", x: gutter, y: laneTop + 46 }, note));
       svg.append(lane);
@@ -172,19 +172,19 @@ export class Track {
       const state = a.outcome ?? "running";
       const bar = el("rect", {
         class: `bar ${state}${takenOver.has(id(a)) ? " taken-over" : ""}`, x: start, y: Y(a),
-        height: this.bar, rx: this.bar / 4, width: Math.max(4, X(a.end ?? now) - start),
+        height: this.bar, rx: 1.5, width: Math.max(4, X(a.end ?? now) - start),
       });
       group.append(bar);
       if (!a.outcome) {
         const silent = down.has(a.worker);
         const tail = el("path", { class: silent ? "tail silent" : "tail" });
-        const head = el("circle", { class: "head", cy: middle, r: this.bar / 2 - 2.5 });
+        const head = el("rect", { class: "head", y: Y(a), width: 3, height: this.bar });
         group.append(tail, head);
         growing.push({ a, bar, tail, head, start, middle, silent });
       }
       if (state === "succeeded" && this.since(`end ${id(a)}`) < 700) {
         const spark = el("circle", { class: "spark", cx: nowX, cy: middle, r: this.bar / 2 - 1 });
-        spark.style.setProperty("--go", `${width - nowX + 20}px`);
+        spark.style.setProperty("--go-x", `${width - nowX + 20}px`);
         this.animate(spark, `end ${id(a)}`);
         sparks.append(spark);
       }
@@ -222,7 +222,7 @@ export class Track {
     for (const { a, bar, tail, head, start, middle, silent } of growing) {
       const end = X(now);
       bar.setAttribute("width", Math.max(4, end - start));
-      head.setAttribute("cx", end - this.bar / 2);
+      head.setAttribute("x", end - 3);
       head.setAttribute("visibility", silent || end - start < this.bar ? "hidden" : "visible");
       const lease = X(Math.max(now, a.lease ?? now));
       tail.setAttribute("d", `M${end} ${middle}H${lease}M${lease} ${middle - 4}v8`);

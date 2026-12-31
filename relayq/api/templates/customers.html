@@ -2,13 +2,13 @@
 {% set form = form or {} %}
 {% block title %}Customers on relayq{% endblock %}
 {% block main %}
-<section class="stage title">
+<section class="title">
   <p class="back"><a href="/live">Board</a></p>
   <h1>Customers</h1>
   <p class="advice">Each has receivers, events and a key of their own, and never sees anything of the others. Events without a customer belong to “Default”, which is you.</p>
 </section>
 <div class="page">
-  <ul class="rows people">
+  <ul class="rows people panel">
     {% for c in customers %}
     <li>
       <div>
@@ -25,8 +25,9 @@
     </li>
     {% endfor %}
   </ul>
-  <h2 id="add">Add a customer</h2>
-  <form class="add" method="post" action="/customers#add">
+  <section class="panel" aria-labelledby="add">
+  <div class="bar-top"><h2 id="add">Add a customer</h2></div>
+  <form class="add form" method="post" action="/customers#add">
     <label for="name">Name</label>
     <input id="name" name="name" required maxlength="200" placeholder="Acme Inc." autocomplete="off" value="{{ form.name or '' }}">
     <label for="id">Short id</label>
@@ -35,5 +36,6 @@
     {% else %}<p id="id-help">Your app uses it to say whose event it is. It cannot be changed later.</p>{% endif %}
     <button class="primary">Add customer</button>
   </form>
+  </section>
 </div>
 {% endblock %}

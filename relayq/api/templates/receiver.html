@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Receiver on relayq{% endblock %}
 {% block main %}
-<section class="stage title">
+<section class="title">
   <p class="back"><a href="/live">Board</a></p>
   <h1 class="address">{{ r.url | replace("https://", "") | replace("http://", "") }}</h1>
   <p class="advice">
@@ -26,16 +26,16 @@
   </div>
 </section>
 <div class="page">
-  <section aria-labelledby="gave-up">
-    <div class="heading">
+  <section class="panel" aria-labelledby="gave-up">
+    <div class="bar-top">
       <h2 id="gave-up">Gave up</h2>
       {% if r.gave_up %}<form method="post" action="/endpoints/{{ r.id }}/replay"><button>Replay all {{ "{:,}".format(r.gave_up) }}</button></form>{% endif %}
     </div>
     {% include "_dead.html" %}
   </section>
-  <section aria-labelledby="settings">
-    <h2 id="settings">Settings</h2>
-    <form class="add" method="post" action="/endpoints/{{ r.id }}/change">
+  <section class="panel" aria-labelledby="settings">
+    <div class="bar-top"><h2 id="settings">Settings</h2></div>
+    <form class="add form" method="post" action="/endpoints/{{ r.id }}/change">
       <label for="url">Address</label>
       <input id="url" name="url" type="url" required autocomplete="off" spellcheck="false" value="{{ form.url }}"{% if problem and not bad_types %} aria-invalid="true" aria-describedby="settings-help" autofocus{% endif %}>
       <label for="event_types">Only these events</label>

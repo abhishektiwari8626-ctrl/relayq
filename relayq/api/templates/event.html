@@ -4,7 +4,7 @@
 {% block main %}
 <p id="said" class="hidden" role="status"></p>
 <div id="event"{% if deliveries | selectattr("state", "in", ["ready", "running"]) | list %} data-unfinished{% endif %}>
-<section class="stage title">
+<section class="title">
   <p class="back"><a href="/live">Board</a></p>
   <h1>{{ verdict(deliveries) if event.type == TEST else event.type }}</h1>
   <p class="advice">Accepted <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M:%S") }} UTC</time> as <code>{{ event.id }}</code>{% if operator and event.customer != DEFAULT %} for {{ event.customer }}{% endif %}</p>
@@ -18,8 +18,8 @@
 </section>
 <div class="page">
   {% for d in deliveries %}
-  <section class="delivery">
-    <div class="delivery-head">
+  <section class="delivery panel">
+    <div class="bar-top">
       <h2 class="url">{% if signed_in and not d.deleted %}<a href="/receivers/{{ d.endpoint_id }}">{{ d.url }}</a>{% else %}{{ d.url }}{% endif %}</h2>
       {% if signed_in and d.state == "dead" and not d.deleted %}
       <form method="post" action="/jobs/{{ d.job_id }}/replay"><input type="hidden" name="event" value="{{ event.id }}"><button>Replay</button></form>
@@ -47,13 +47,14 @@
     </ol>
   </section>
   {% else %}
-  <p class="empty">No receiver wanted this type of event when it arrived, so there was nobody to deliver it to.</p>
+  <p class="empty panel">No receiver wanted this type of event when it arrived, so there was nobody to deliver it to.</p>
   {% endfor %}
 
   {% if payload is not none %}
-  <h2>Payload</h2>
-  <p class="advice">Exactly the bytes that are signed and sent.</p>
-  <pre tabindex="0"><code>{{ payload }}</code></pre>
+  <section class="panel">
+    <div class="bar-top"><h2>Payload</h2><p>Exactly the bytes that are signed and sent</p></div>
+    <pre class="flush" tabindex="0"><code>{{ payload }}</code></pre>
+  </section>
   {% endif %}
 </div>
 </div>

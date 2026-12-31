@@ -12,7 +12,7 @@
   <form class="after" method="post" action="/endpoints/{{ endpoint.id }}/test"><button class="primary">Send a test</button></form>
   {% else %}
   <h1>Add a receiver</h1>
-  {% include "_add_receiver.html" %}
+  <div class="panel narrow">{% include "_add_receiver.html" %}</div>
   {% endif %}
 </div>
 {% endblock %}

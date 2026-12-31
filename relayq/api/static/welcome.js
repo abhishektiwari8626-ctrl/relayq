@@ -1,6 +1,7 @@
-// The product page: visitors crash workers of a simulation that follows relayq's rules, on
-// the same track that the dashboard uses.
+// The product page: visitors crash workers of a simulation that follows relayq's rules. It is
+// shown twice, as dots and on the same track that the dashboard uses.
 
+import { Field } from "/static/field.js";
 import { Track, count } from "/static/track.js";
 
 const LEASE = 3_000;
@@ -17,6 +18,9 @@ class Relay {
   jobs = 0;
   queue = [];
   attempts = [];
+  known = []; // the newest jobs, whatever became of them
+  lease = LEASE;
+  watcher = null; // is told when something moves
   workers = [1, 2, 3].map((n) => ({ id: `w${n}`, name: `Worker ${n}`, deadUntil: 0 }));
   sent = 0;
   delivered = 0;
@@ -43,8 +47,19 @@ class Relay {
     worker.deadUntil = this.time + RESTART;
     for (const a of this.held(worker)) {
       // The request was already out, so the receiver may have it although nobody noted that.
-      a.job_.reached ||= this.time > a.start + (a.until - a.start) * 0.6;
+      if (this.time > a.start + (a.until - a.start) * 0.6) this.arrive(a);
     }
+    this.watcher?.crashed(worker.id);
+  }
+
+  arrive(a) {
+    this.watcher?.sent(a.worker, `r${1 + (a.job % 3)}`, a.job_.reached);
+    a.job_.reached = true;
+  }
+
+  become(job, state) {
+    job.state = state;
+    job.changed = this.time;
   }
 
   step(ms) {
@@ -52,7 +67,11 @@ class Relay {
     if (this.time >= this.next && this.queue.length < 60) {
       this.next = this.time + between(150, 620);
       this.sent++;
-      this.queue.push({ id: ++this.jobs, run: 0, at: this.time, type: TYPES[this.jobs % TYPES.length], reached: false });
+      const job = { id: ++this.jobs, run: 0, at: this.time, type: TYPES[this.jobs % TYPES.length], reached: false };
+      this.become(job, "waiting");
+      this.queue.push(job);
+      this.known.push(job);
+      if (this.known.length > 3_000) this.known.splice(0, 1_000);
     }
     for (const a of this.running) {
       const worker = this.workers.find((w) => w.id === a.worker);
@@ -72,9 +91,13 @@ class Relay {
       const free = alive.filter((w) => this.held(w).length < SLOTS);
       if (!free.length) break;
       const worker = free.reduce((a, b) => (this.held(a).length <= this.held(b).length ? a : b));
+      const taken = this.held(worker).map((a) => a.slot);
       this.queue.splice(this.queue.indexOf(job), 1);
+      this.become(job, "running");
+      this.watcher?.took(worker.id);
       this.attempts.push({
         job: job.id, run: ++job.run, job_: job, type: job.type, worker: worker.id, name: worker.name,
+        slot: [0, 1, 2, 3].find((n) => !taken.includes(n)),
         start: this.time, until: this.time + between(700, 3_400), renewed: this.time,
         lease: this.time + LEASE, end: null, outcome: null,
       });
@@ -89,8 +112,11 @@ class Relay {
     if (outcome === "succeeded") {
       this.delivered++;
       if (a.job_.reached) this.twice++;
+      this.arrive(a);
+      this.become(a.job_, "delivered");
     } else {
       this.queue.push(Object.assign(a.job_, { at: this.time + retryIn }));
+      this.become(a.job_, "waiting");
     }
   }
 }
@@ -102,12 +128,14 @@ const story = document.getElementById("handover");
 const any = document.getElementById("crash");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const relay = new Relay();
-for (let i = 0; i < 400; i++) relay.step(50); // so that the picture does not begin empty
+const field = new Field(document.getElementById("room"), relay);
+relay.watcher = field;
+for (let i = 0; i < 7_000; i++) relay.step(50); // so that the picture does not begin empty
 
 const small = box.clientWidth < 640;
 const track = new Track(box, {
   now: () => relay.time, past: small ? 9_000 : 18_000, ticks: small ? [8, 6, 4, 2] : [15, 10, 5],
-  future: LEASE * 1.15, bar: 13, step: 17, lane: 101,
+  future: LEASE * 1.15, bar: 13, step: 17, lane: 84,
 });
 let touched = false;
 let said = "";
@@ -117,15 +145,9 @@ const buttons = relay.workers.map((worker) => {
   button.className = "crash";
   button.type = "button";
   button.addEventListener("click", () => crash(worker));
-  box.append(button);
+  document.querySelector(`[data-worker="${worker.id.slice(1)}"] .cap`).append(button);
   return button;
 });
-track.onlayout = (tops) => {
-  relay.workers.forEach((w, i) => {
-    if (tops.has(w.id)) buttons[i].style.top = `${tops.get(w.id) + 55}px`;
-  });
-};
-
 function crash(worker) {
   touched = true;
   if (relay.isDead(worker)) return;
@@ -168,6 +190,7 @@ function update() {
   const text = tell(track.draw(relay.attempts, down));
   if (text !== said) story.textContent = said = text;
   relay.workers.forEach((w, i) => {
+    buttons[i].closest(".box").classList.toggle("down", down.has(w.id));
     const dead = down.has(w.id);
     const label = dead ? "Restarting" : "Crash";
     // Not `disabled`: that would take the keyboard focus away from whoever pressed it.
@@ -185,9 +208,17 @@ function update() {
   set("lost", relay.lost);
 }
 
-let visible = true;
-new IntersectionObserver(([entry]) => (visible = entry.isIntersecting)).observe(box);
+const visible = new Set([field.room]);
+const eyes = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) visible[isIntersecting ? "add" : "delete"](target);
+});
+eyes.observe(field.room);
+eyes.observe(box);
 new ResizeObserver(() => update()).observe(box);
+new ResizeObserver(() => {
+  field.measure();
+  field.draw();
+}).observe(field.room);
 
 let last = performance.now();
 let drawn = 0;
@@ -195,7 +226,7 @@ let shown = 0; // simulated time that somebody could see
 requestAnimationFrame(function frame(now) {
   const passed = Math.min(now - last, 100); // after a pause it goes on where it stopped
   last = now;
-  if (visible) {
+  if (visible.size) {
     relay.step(passed);
     shown += passed;
     // Whoever only looks should see it happen too, once.
@@ -203,9 +234,11 @@ requestAnimationFrame(function frame(now) {
     if (now - drawn > (calm.matches ? 1_000 : 120)) {
       drawn = now;
       update();
+      if (calm.matches) field.draw();
     } else if (!calm.matches) {
       track.move();
     }
+    if (!calm.matches && visible.has(field.room)) field.draw();
   }
   requestAnimationFrame(frame);
 });
@@ -227,7 +260,7 @@ function paint(part) {
   const pen = dots.getContext("2d");
   pen.scale(density, density);
   const style = getComputedStyle(dots);
-  const [once, twice] = ["--once", "--twice"].map((name) => style.getPropertyValue(name));
+  const [once, twice] = ["--lit", "--twice"].map((name) => style.getPropertyValue(name));
   for (let i = 0; i < ALL * part; i++) {
     pen.fillStyle = i < ALL - TWICE ? once : twice;
     pen.fillRect((i % columns) * pitch, Math.floor(i / columns) * pitch, pitch - gap, pitch - gap);
@@ -236,7 +269,6 @@ function paint(part) {
 
 let painted = calm.matches ? 1 : 0;
 new ResizeObserver(() => paint(painted)).observe(dots.parentElement);
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => paint(painted));
 if (!painted) {
   new IntersectionObserver(([entry], observer) => {
     if (!entry.isIntersecting) return;
@@ -250,6 +282,27 @@ if (!painted) {
     });
   }, { threshold: 0.2 }).observe(dots);
 }
+
+// --- One rule at a time ----------------------------------------------------
+
+const rules = document.getElementById("rules");
+const items = [...rules.children];
+function open(chosen) {
+  for (const item of items) {
+    item.toggleAttribute("data-open", item === chosen);
+    item.querySelector("h3 button").setAttribute("aria-expanded", item === chosen);
+  }
+}
+for (const item of items) {
+  const title = item.querySelector("h3");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.append(...title.childNodes);
+  title.append(button);
+  item.firstElementChild.addEventListener("click", () => open(item));
+}
+rules.classList.add("tabs");
+open(items[0]);
 
 // --- Copying the commands --------------------------------------------------
 

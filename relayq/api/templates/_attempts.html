@@ -7,7 +7,7 @@
   <tr data-key="{{ a.job_id }}:{{ a.fence }}">
     <td>{% if a.event_id %}<a href="/events/{{ a.event_id }}">{{ a.type }}</a>{% else %}{{ a.type }}{% endif %}</td>
     <td class="url" title="{{ a.url or '' }}">{{ (a.url or "none") | replace("https://", "") | replace("http://", "") }}</td>
-    {% if a.worker %}<td>{{ a.worker | worker }}</td>{% endif %}
+    {% if a.worker %}<td class="worker">{{ a.worker | worker }}</td>{% endif %}
     <td><span class="result {{ a.outcome or 'running' }}">{{ OUTCOMES[a.outcome] }}</span>{% if a.error %} <span class="why">{{ a.error | truncate(60) }}</span>{% endif %}</td>
     <td class="number">{% if a.finished_at %}{{ (a.finished_at - a.started_at).total_seconds() | duration }}{% endif %}</td>
   </tr>
