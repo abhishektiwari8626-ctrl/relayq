@@ -36,6 +36,18 @@ Handler = Callable[[Job], Awaitable[None]]
 RECONNECT_PAUSE = 0.5  # seconds between tries while the database is down
 
 
+class Failure(Exception):
+    """Raise this in a handler to say how the failure should be recorded.
+
+    Any other exception works too. It is retried after the normal delay.
+    """
+
+    def __init__(self, message: str, *, permanent: bool = False, retry_after: float = 0) -> None:
+        super().__init__(message)
+        self.permanent = permanent  # do not try again
+        self.retry_after = retry_after  # wait at least this many seconds
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     lease_seconds: float = 30
@@ -226,11 +238,15 @@ class Worker:
         elif held.released:
             await self._write(held, lambda conn: queue.release(conn, job.id, job.fence))
         else:
-            text, delay = _describe(error), self._retry_delay(job.attempt)
+            text, delay, permanent = _describe(error), self._retry_delay(job.attempt), False
+            if isinstance(error, Failure):
+                delay, permanent = max(delay, error.retry_after), error.permanent
             log.warning("job %s: attempt %s failed: %s", job.id, job.attempt, text)
             await self._write(
                 held,
-                lambda conn: queue.fail(conn, job.id, job.fence, error=text, delay=delay),
+                lambda conn: queue.fail(
+                    conn, job.id, job.fence, error=text, delay=delay, permanent=permanent
+                ),
             )
 
     async def _write(
@@ -304,6 +320,16 @@ class Worker:
             await asyncio.wait(list(self._held))
 
 
+async def serve(worker: Worker) -> None:
+    """Run the worker until SIGTERM or Ctrl+C, then shut it down cleanly."""
+    loop = asyncio.get_running_loop()
+    # signal.signal and not loop.add_signal_handler, which Windows lacks.
+    for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: loop.call_soon_threadsafe(worker.stop))
+    await worker.run()
+
+
 def run(
     dsn: str,
     handlers: Mapping[str, Handler],
@@ -311,22 +337,13 @@ def run(
     *,
     retry_delay: Callable[[int], float] = backoff,
 ) -> None:
-    """Run a worker until SIGTERM or Ctrl+C, then shut down cleanly.
+    """serve() for programs that have no event loop of their own.
 
     `retry_delay` turns the number of the failed attempt into seconds to wait.
     """
 
     async def main() -> None:
-        worker = Worker(dsn, handlers, settings, retry_delay=retry_delay)
-        loop = asyncio.get_running_loop()
-        # signal.signal and not loop.add_signal_handler, which Windows lacks.
-        for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
-            if hasattr(signal, name):
-                signal.signal(
-                    getattr(signal, name),
-                    lambda *_: loop.call_soon_threadsafe(worker.stop),
-                )
-        await worker.run()
+        await serve(Worker(dsn, handlers, settings, retry_delay=retry_delay))
 
     # psycopg's async mode does not support Windows' default event loop.
     with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
@@ -344,5 +361,5 @@ async def _wait(event: asyncio.Event, seconds: float | None) -> None:
 
 def _describe(error: BaseException) -> str:
     """The error as text that PostgreSQL can store (no NUL, no broken Unicode)."""
-    text = f"{type(error).__name__}: {error}"
+    text = str(error) if isinstance(error, Failure) else f"{type(error).__name__}: {error}"
     return text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
