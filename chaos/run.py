@@ -36,7 +36,7 @@ SENDERS = 8  # connections that create events
 ALWAYS_FAIL, KILL_WORKER = 20, 3
 # Kills and lost leases use up attempts as well, so normal jobs get many.
 NORMAL_ATTEMPTS, HARMFUL_ATTEMPTS = 25, 5
-KILLS_PER_SECOND, FREEZES_PER_SECOND, CRASHES = 40 / 14, 5 / 14, 2
+KILLS_PER_SECOND, FREEZES_PER_SECOND, CRASHES = 40 / 14, 10 / 14, 2
 DRAIN_TIMEOUT = 240
 
 ROOT = Path(__file__).parent.parent
