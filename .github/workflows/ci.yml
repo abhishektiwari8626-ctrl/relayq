@@ -27,6 +27,8 @@ jobs:
       - run: uv run ruff format --check .
       # The same PostgreSQL as on a developer's machine.
       - run: docker compose up -d --wait
+      # One test kills a worker and reads the dashboard in a real browser.
+      - run: uv run playwright install --with-deps --only-shell chromium
       - run: uv run pytest
 
   chaos:
