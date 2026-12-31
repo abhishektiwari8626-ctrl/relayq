@@ -3,6 +3,8 @@ name: relayq
 services:
   postgres:
     image: postgres:16
+    # As on the server: ends transactions that somebody forgot. See experiments/bloat.py.
+    command: postgres -c idle_in_transaction_session_timeout=60s
     environment:
       POSTGRES_USER: relayq
       POSTGRES_DB: relayq

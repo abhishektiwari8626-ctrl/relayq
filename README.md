@@ -1,209 +1,155 @@
 # relayq
 
-A webhook delivery service on PostgreSQL that does not lose work when workers crash.
-The full plan is in [SPEC.md](SPEC.md).
+A webhook delivery service on PostgreSQL that does not lose work when its workers crash.
 
 ![Three workers deliver webhooks. One is killed, its leases run out, and another worker finishes its jobs.](docs/killed-worker.gif)
 
-*A real recording, made by `uv run python -m chaos.record`: the first worker is killed, its
-leases run out, and another worker finishes its two jobs.*
+*A real recording, made by `python -m chaos.record`. The first worker is killed, its leases
+run out, and another worker finishes its two jobs.*
 
-**Status: Phase 6 of 8.** Everything needed to run it on AWS is in [deploy/](deploy/README.md),
-but it has not been deployed yet.
+Your application sends one event. relayq stores it, signs it, and delivers it to every
+address that wants it, for hours if it has to. It needs PostgreSQL and nothing else: no
+Redis, no Kafka, no queue library.
 
-## See it work
+There is no live demo yet. [Deploying it](deploy/README.md) takes four steps and about $25 a
+month.
+
+## Does it really not lose anything?
+
+A test tries to prove the opposite. Six workers deliver signed webhooks to a slow receiver
+that refuses 5% of requests. Meanwhile, workers are killed (`SIGKILL`), others are frozen
+until they have lost their jobs and then woken up (`SIGSTOP`), and PostgreSQL itself is
+crashed twice. Then the database, the receiver's list and the workers' own logs have to
+agree.
+
+| Three runs together | |
+|---|---|
+| Events sent | 18,000 |
+| Workers killed | 165 |
+| Workers frozen for longer than their lease | 30 |
+| ...that woke up holding jobs they had lost | 23 |
+| Database crashes | 6 |
+| Attempts cut off in the middle | 4,229 |
+| **Events lost** | **0** |
+| **Results accepted from a worker that had lost the job** | **0** |
+| Webhooks received more than once | 3,029 |
+
+The last line is the price, and it is on purpose: see the promises below. A test that cannot
+fail proves nothing, so the protections were also removed, and then it does fail. [The
+full results and how to repeat them](docs/chaos.md).
+
+## How it works
+
+```mermaid
+flowchart TB
+    app[Your application] -- "one event" --> api[API]
+    api -- "event + jobs" --> db[(PostgreSQL)]
+    db -- "lease + fence" --> w[Workers]
+    w -- "result" --> db
+    db --> dash[Dashboard]
+    w -- "signed webhook" --> r[Receivers]
+```
+
+1. **The event and its jobs are saved in one transaction,** before the API answers. There is
+   no moment in which one exists without the other.
+2. **A worker claims a job for 30 seconds** and keeps renewing that lease. If it dies, the
+   lease runs out and any other worker takes the job. River waits an hour by default before
+   it treats a job as stuck, and Graphile Worker four hours. This takes seconds, for one
+   small write per heartbeat.
+3. **Every claim raises the job's fence number.** A worker that was frozen wakes up and
+   believes that the job is still its own. Its result carries the old number, so the
+   database refuses it.
+
+The queue is about 80 lines of SQL in [one file](relayq/queue/queries.sql).
+
+## Try it
 
 Needs [uv](https://docs.astral.sh/uv/) and Docker.
 
 ```
+git clone https://github.com/abhishektiwari8626-ctrl/relayq && cd relayq
 docker compose up -d --wait
 uv run python -m chaos.demo
 ```
 
-This starts the API, three workers and a receiver that is slow and sometimes refuses. It
-prints the address of the dashboard, a key to sign in with, and the command that kills each
-worker. It uses a database of its own, `relayq_demo`, which it replaces on every start.
+This prints the address of the dashboard, a key to sign in with, and the command that kills
+each worker. Kill one and watch.
 
-## Run it yourself
+[Using it](docs/usage.md) explains the API, what receivers get, the settings and the metrics.
+[examples/](examples) has a receiver to copy and a guide for sending notifications to Discord.
 
-Set these variables first:
+## What it promises
 
-| Variable | Value for a local try |
+| | |
 |---|---|
-| `DATABASE_URL` | `postgresql://relayq@127.0.0.1:54329/relayq` |
-| `API_KEY` | A random secret of at least 16 characters |
-| `ALLOW_INSECURE_TARGETS` | `true`, only if you want to deliver to a server on your own machine |
+| P1 | If the API answered 2xx, the event is stored and will end as `succeeded`, `dead` or `cancelled`. It never disappears. |
+| P2 | Delivery is **at least once**. A receiver may get the same webhook twice, always with the same `webhook-id`, so it can ignore the repeat. |
+| P3 | At any moment, at most one worker holds a valid lease on a job. |
+| P4 | A worker that lost its lease can never change the job's state. |
+| P5 | A job that always fails, or always kills its worker, ends as `dead` after 8 attempts. It never loops forever. |
+| P6 | A normal deploy does not use up attempts. |
 
-```
-docker compose up -d --wait
-uv run relayq migrate
-uv run relayq api        # http://127.0.0.1:8000, and in a second terminal:
-uv run relayq worker
-```
+Why not exactly once? A worker can deliver a webhook and die before it writes that down.
+Nobody can tell this apart from dying just before the delivery, so the only safe choice is to
+send it again.
 
-## API
+The promises assume that PostgreSQL's disk survives and that `synchronous_commit` stays on,
+which is the default.
 
-Every `/v1` route needs the header `Authorization: Bearer <API_KEY>`.
+## How one forgotten transaction slows everything down
 
-| Route | What it does |
-|---|---|
-| `POST /v1/endpoints` | Registers `{"url": "https://..."}`. The only answer that shows the signing secret. |
-| `POST /v1/events` | Accepts a JSON object with a `"type"`, up to 256 KB, and delivers those exact bytes to every enabled endpoint. |
-| `GET /v1/events/{id}` | The event, its deliveries and every attempt |
-| `GET /v1/jobs?state=dead` | Jobs in one state, newest first. Pass `next_cursor` back as `cursor`. |
-| `POST /v1/jobs/{id}/replay` | Tries a `dead` job again |
-| `POST /v1/jobs/{id}/cancel` | Cancels a waiting job |
-| `GET /healthz` | 200 only if the database answers. Needs no key. |
-| `GET /metrics` | Numbers for Prometheus. Needs no key, so do not expose it to the internet. |
+![With one transaction left open, claiming a job takes longer every second and dead rows pile up. With a timeout, both recover after ten seconds.](docs/slowdown.svg)
 
-A `202` for an event means that it and its deliveries are committed. If you get no answer,
-or a 5xx, send the same request again with the same `Idempotency-Key` header: you get the
-original event back, not a second one. The same key with a different body is a `409`.
+PostgreSQL does not overwrite a row when it changes. It writes a new version, and `VACUUM`
+removes the old one later. It may only do that when no open transaction could still want to
+see it. So if someone opens a transaction anywhere in the database and forgets it, the old
+versions of every job stay, and each claim has to step over more of them. Nothing fails. The
+queue only gets slower, until it cannot keep up.
 
-## What a receiver gets
-
-Webhooks follow [Standard Webhooks](https://www.standardwebhooks.com/), so its libraries
-can verify them. **The same webhook can arrive more than once**, always with the same
-`webhook-id`. Remember the ids you have handled and ignore repeats.
-
-| Your answer | What happens |
-|---|---|
-| 2xx within 15 seconds | Done |
-| 410 | The endpoint is disabled and gets nothing more |
-| 429 or 503 with `Retry-After` | Tried again after that time, at most 1 hour, but never sooner than the normal delay |
-| Anything else, including redirects | Tried again with growing random delays, 8 attempts in total |
-
-Users choose the URLs, so each attempt looks the host up again, refuses it if any of its
-addresses is not public, and connects to exactly the address that was checked. Only
-`https` on port 443 is allowed, and the certificate must belong to the host name.
-
-## Dashboard
-
-`/` shows what every worker is doing. A white bar is a running job, and the thin line after
-"now" is the time the worker has left to renew its lease. Click a bar to see the event, its
-payload and every attempt. Deliveries that gave up have a Replay button.
-
-Sign in with the `API_KEY`. The browser gets a signed cookie that lasts 12 hours, not the
-key. With `PUBLIC_DASHBOARD=true` anyone may look without signing in, but sees only host
-names and status codes: no full URLs, payloads or answers, and no buttons.
-
-It is server-rendered HTML and one file of plain JavaScript, with nothing to build. All
-viewers together cost one look at the database per second.
-
-## Metrics
-
-The API reports what the database knows:
-
-| Metric | Meaning |
-|---|---|
-| `oldest_ready_age_seconds` | How long the oldest due job has waited. **Alert on this one:** it rises if workers are down, slow or too few. |
-| `jobs_total{state}` | Jobs by state |
-| `attempts_total{outcome}` | Finished attempts |
-| `dead_tuples{table}` | Old row versions that VACUUM has not removed |
-
-Each worker reports what only it can measure, if you set `METRICS_PORT`:
-`claim_duration_seconds`, `delivery_duration_seconds`, `reaped_total` and
-`stale_writes_rejected_total`. The last one counts results that were refused because the
-job already belonged to another worker.
-
-## Chaos test
-
-```
-uv run python -m chaos.run --jobs 6000 --seed 1
-```
-
-Six worker processes deliver real, signed webhooks to a slow receiver that refuses 5% of
-requests. Meanwhile workers are killed (`SIGKILL`) and frozen past their lease
-(`SIGSTOP`), and PostgreSQL is crashed twice. Afterwards the script compares the database,
-the receiver's list and the workers' own logs. Any broken promise fails the run.
-
-| | Seed 1 | Seed 2 | Seed 3 | Total |
+| 800 jobs per second for one minute, 4 consumers | Median claim, first 10 s | Median claim, last 10 s | Most dead rows | Jobs waiting at the end |
 |---|---|---|---|---|
-| Events sent | 6,000 | 6,000 | 6,000 | 18,000 |
-| Workers killed at random | 40 | 40 | 40 | 120 |
-| Workers killed by their own job | 15 | 15 | 15 | 45 |
-| Workers frozen longer than their lease | 10 | 10 | 10 | 30 |
-| ...that woke up holding lost jobs | 8 | 7 | 8 | 23 |
-| Database crashes | 2 | 2 | 2 | 6 |
-| Attempts cut off in the middle | 1,524 | 1,348 | 1,357 | 4,229 |
-| **Events lost** (delivery not `succeeded`) | 0 | 0 | 0 | 0 |
-| Events the receiver never got | 0 | 0 | 0 | 0 |
-| Events stored twice because a request was repeated | 0 | 0 | 0 | 0 |
-| Jobs with more than one accepted completion | 0 | 0 | 0 | 0 |
-| Jobs `succeeded` without an accepted completion | 0 | 0 | 0 | 0 |
-| Completions accepted without holding the lease | 0 | 0 | 0 | 0 |
-| Attempts left without an outcome | 0 | 0 | 0 | 0 |
-| Harmful jobs that ended `dead` (of 23) | 23 | 23 | 23 | 69 |
-| Webhooks received more than once | 1,080 | 897 | 1,052 | 3,029 |
+| Healthy | 0.3 ms | 0.3 ms | 6,430 | 1 |
+| One transaction left open | 0.8 ms | 5.9 ms | 90,549 | 2,686 |
+| Left open, 10 s timeout | 0.5 ms | 0.3 ms | 13,622 | 1 |
+| Left open on a replica | 0.3 ms | 0.3 ms | 6,434 | 4 |
+| On a replica with feedback | 0.8 ms | 6.0 ms | 89,760 | 2,828 |
 
-Measured on Linux (Docker Desktop, Python 3.12, PostgreSQL 16), three runs at the same
-time. The seed fixes the plan of faults but not the exact timing, so your numbers will
-differ.
+What protects this queue:
 
-**Repeated webhooks are expected.** Delivery is at least once. When a worker dies, the
-receiver often still finishes the request, but nobody recorded it, so it is sent again
-with the same `webhook-id`. This test makes that common on purpose: a worker dies about
-three times per second.
+- **`idle_in_transaction_session_timeout`** ends a transaction that does nothing for 60
+  seconds, both in `docker-compose.yml` and on AWS. It does not stop a long query that is
+  still running.
+- **`oldest_transaction_age_seconds`** in `/metrics` shows such a query as well.
+- **Long reports belong on a replica,** with `hot_standby_feedback` off. Switched on, the
+  replica asks the main server to keep the old rows, and the problem is back.
 
-The run also has to be able to fail, so the protections were removed on purpose. If the
-database accepts results without checking who holds the lease, and workers ignore their
-own deadlines, all of seeds 1 to 6 fail. Claiming without `FOR UPDATE SKIP LOCKED` fails
-too. `synchronous_commit = off` failed in 2 of 3 runs: it is only noticed if a crash
-comes within milliseconds of a commit.
-
-On Windows, workers are frozen by suspending the process, because there is no `SIGSTOP`.
-
-## Run the tests
-
-```
-docker compose up -d --wait
-uv run playwright install chromium --only-shell
-uv run pytest
-```
-
-One test kills a worker and reads the dashboard in a real browser. Without the second
-command it is skipped.
-
-The tests use a real PostgreSQL 16. They create their own temporary database and
-drop it afterwards. Two of them crash PostgreSQL on purpose. Those start their own
-container for it and never touch the one from docker-compose.yml.
-
-## Deploy it
-
-[deploy/README.md](deploy/README.md) describes one small server and a private database on AWS,
-for about $25 a month. To see a deploy without an AWS account:
-
-```
-uv run python deploy/rehearse.py
-```
-
-It starts the production setup on your machine and deploys again while events keep coming
-in. The old workers finish their jobs, so every event is delivered, and delivered once.
-
-## Worker settings
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `LEASE_SECONDS` | 30 | How long a silent worker keeps its jobs. It renews them every quarter of this. |
-| `CONCURRENCY` | 20 | Jobs running at once in one process |
-| `SHUTDOWN_GRACE` | 20 | Seconds that running jobs get to finish after SIGTERM |
-| `METRICS_PORT` | off | Serves this worker's metrics on this port |
-| `METRICS_HOST` | 127.0.0.1 | The address for it |
-
-Whatever stops the process must wait longer than `SHUTDOWN_GRACE` before it kills
-it. `docker stop` waits only 10 seconds unless told otherwise.
+Measured with `uv run python -m experiments.bloat` on Linux (Docker Desktop, PostgreSQL 16),
+one run each. Two settings differ from a real server: `synchronous_commit` is off, because
+waiting for a laptop's disk hid the effect, and autovacuum looks every 5 seconds instead of
+every minute, because the run is short. [All the numbers](experiments/bloat.csv).
 
 ## Known limits
 
-- If one job kills the worker process, the other jobs in that process lose their
-  leases too, and each of them uses up one attempt.
-- A handler that blocks the event loop stops the heartbeat for the whole process.
+- Nobody uses it for real yet.
+- One slow receiver can keep all slots of a worker busy, up to 15 seconds for each attempt.
+- If one job kills the worker process, the other jobs in that process lose their leases too,
+  and each of them uses up one attempt.
 - Signing secrets are stored in plain form, because every delivery needs them. Whoever can
   read the database can forge webhooks.
-- There is one API key for everything, and no route yet to list, enable or disable
-  endpoints.
+- There is one API key for everything, and no route yet to list, enable or disable endpoints.
 - Events and finished jobs are never deleted, and the dashboard and `/metrics` count all of
   them each time. That gets slow with millions of jobs.
+
+## Credits
+
+No code was copied, but these projects taught this one a lot:
+[LeaseQ](https://github.com/anirudh763/leaseq) (chaos testing a queue),
+[queueforge](https://github.com/0xrutabaga/queueforge) (the same core idea, very well
+explained), [PgQueuer](https://github.com/janbjorge/pgqueuer) and
+[River](https://github.com/riverqueue/river) (how mature queues rescue stuck jobs), and
+[Svix](https://github.com/svix/svix-webhooks) (webhook delivery at scale). The slowdown is
+described by [Brandur Leach](https://brandur.org/postgres-queues) and
+[PlanetScale](https://planetscale.com/blog/keeping-a-postgres-queue-healthy).
 
 The dashboard uses the typeface Archivo, under the
 [SIL Open Font License](relayq/api/static/archivo-LICENSE.txt).

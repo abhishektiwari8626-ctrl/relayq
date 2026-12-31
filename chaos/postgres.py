@@ -13,7 +13,7 @@ import psycopg
 class CrashablePostgres:
     """A private PostgreSQL container, so crashing it disturbs nobody else."""
 
-    def __init__(self, ports: Sequence[int] | None = None) -> None:
+    def __init__(self, ports: Sequence[int] | None = None, *, settings: Sequence[str] = ()) -> None:
         # The port has to stay ours while the server is down, so it is chosen from
         # below the ranges that Windows and Linux hand out by themselves. Asking the
         # system for a free port is not enough: with Docker Desktop, the port must
@@ -28,6 +28,7 @@ class CrashablePostgres:
                     "run", "--detach", "--name", self.name,
                     "--env", "POSTGRES_USER=relayq", "--env", "POSTGRES_HOST_AUTH_METHOD=trust",
                     "--publish", f"127.0.0.1:{port}:5432", "postgres:16",
+                    *(part for setting in settings for part in ("-c", setting)),
                 )  # fmt: skip
                 self._wait_until_ready()
                 return
