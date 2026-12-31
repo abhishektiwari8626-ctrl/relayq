@@ -8,7 +8,8 @@ The full plan is in [SPEC.md](SPEC.md).
 *A real recording, made by `uv run python -m chaos.record`: the first worker is killed, its
 leases run out, and another worker finishes its two jobs.*
 
-**Status: Phase 5 of 8.** It has not been deployed anywhere yet.
+**Status: Phase 6 of 8.** Everything needed to run it on AWS is in [deploy/](deploy/README.md),
+but it has not been deployed yet.
 
 ## See it work
 
@@ -166,6 +167,18 @@ command it is skipped.
 The tests use a real PostgreSQL 16. They create their own temporary database and
 drop it afterwards. Two of them crash PostgreSQL on purpose. Those start their own
 container for it and never touch the one from docker-compose.yml.
+
+## Deploy it
+
+[deploy/README.md](deploy/README.md) describes one small server and a private database on AWS,
+for about $25 a month. To see a deploy without an AWS account:
+
+```
+uv run python deploy/rehearse.py
+```
+
+It starts the production setup on your machine and deploys again while events keep coming
+in. The old workers finish their jobs, so every event is delivered, and delivered once.
 
 ## Worker settings
 
