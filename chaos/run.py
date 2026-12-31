@@ -459,8 +459,10 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
     # A run in which the faults hit nothing would pass and prove nothing.
     if left == 0:
         problems.append("the queue was empty before the faults ended, use more --jobs")
-    if zombies == 0 or expired == 0:
+    if expired == 0:
         problems.append("no job was hit by a fault, so this run proves nothing")
+    if zombies == 0:
+        problems.append("no frozen worker woke up holding a lost job, so run it again")
     for problem in problems:
         print(f"FAILED: {problem}")
     if not problems:

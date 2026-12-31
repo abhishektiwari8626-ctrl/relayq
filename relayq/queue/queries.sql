@@ -18,7 +18,7 @@ WITH RECURSIVE lanes AS (  -- each with the time of its oldest job
     ORDER BY lane, run_at, id LIMIT 1
   ) next
 ), waiting AS (
-  SELECT l.lane, l.run_at, l.lane = '' OR l.lane = ANY(%(quick)s) AS quick,
+  SELECT l.lane, l.run_at, l.lane = '' OR l.lane IN (SELECT unnest(%(quick)s::text[])) AS quick,
          CASE l.lane WHEN '' THEN %(limit)s ELSE %(lane_limit)s - coalesce(busy.jobs, 0) END AS room
   FROM lanes l
   LEFT JOIN unnest(%(busy)s::text[], %(busy_jobs)s::int[]) AS busy(lane, jobs) ON busy.lane = l.lane

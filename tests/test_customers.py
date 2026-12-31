@@ -8,9 +8,11 @@ from urllib.parse import urlencode
 
 import httpx
 import pytest
+from fastapi.routing import iter_route_contexts
 from support import HttpServer, answer, eventually
 from test_api import EVENT, KEY, api, count
 
+from relayq.api.app import create_app
 from relayq.db import make_pool
 from relayq.queue import queue
 from relayq.queue.worker import Settings, Worker
@@ -155,23 +157,31 @@ async def test_the_api_finds_nothing_of_somebody_else(conn, acme, rival, method,
     assert await everything(conn) == before
 
 
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
-        ("GET", "/events/{event}"),
-        ("GET", "/receivers/{endpoint}"),
-        ("GET", "/live?customer=rival"),
-        ("POST", "/jobs/{job}/replay"),
-        *[
-            ("POST", "/endpoints/{endpoint}/" + action)
-            for action in ("test", "change", "pause", "resume", "replay", "delete")
-        ],
-        ("GET", "/customers"),
-        ("POST", "/customers"),
-        ("POST", "/customers/rival/key"),
-        ("POST", "/customers/rival/delete"),
+FOREIGN_PAGES = [
+    ("GET", "/events/{event}"),
+    ("GET", "/receivers/{endpoint}"),
+    ("GET", "/live?customer=rival"),
+    ("POST", "/jobs/{job}/replay"),
+    *[
+        ("POST", "/endpoints/{endpoint}/" + action)
+        for action in ("test", "change", "pause", "resume", "replay", "delete")
     ],
-)
+    ("GET", "/customers"),
+    ("POST", "/customers"),
+    ("POST", "/customers/rival/key"),
+    ("POST", "/customers/rival/delete"),
+]
+
+
+ONLY_OPERATOR = [
+    ("GET", "/v1/customers"),
+    ("POST", "/v1/customers"),
+    ("POST", "/v1/customers/acme/key"),
+    ("DELETE", "/v1/customers/acme"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), FOREIGN_PAGES)
 async def test_the_dashboard_shows_and_changes_nothing_of_somebody_else(
     conn, acme, rival, method, path
 ):
@@ -185,6 +195,25 @@ async def test_the_dashboard_shows_and_changes_nothing_of_somebody_else(
     if page.status_code == 200:  # their own board, whatever they add to the address
         assert "acme-private-url" in page.text
     assert await everything(conn) == before
+
+
+def test_no_page_and_no_part_of_the_api_is_missing_above():
+    """Whoever adds a route with an id has to say here what other customers get."""
+    app = create_app("postgresql://unused", KEY)
+    routes = {
+        (method, re.sub(r"{\w+}", "{}", route.path))
+        for route in iter_route_contexts(app.routes)
+        for method in route.methods or ()
+        if "{" in route.path
+    }
+    tried = {
+        (method, re.sub(r"{\w+}|(?<=/customers/)\w+", "{}", path))
+        for method, path, *_ in FOREIGN + FOREIGN_PAGES + ONLY_OPERATOR
+    }
+    tried.add(("POST", "/endpoints/{}/{}"))  # pause, resume, replay and delete
+
+    assert len(routes) > 10
+    assert routes - tried == set()
 
 
 async def test_lists_and_boards_show_only_your_own(acme, rival):
@@ -248,15 +277,7 @@ async def test_a_public_board_shows_strangers_nothing_of_the_customers(dsn, conn
 # --- Keys --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
-        ("GET", "/v1/customers"),
-        ("POST", "/v1/customers"),
-        ("POST", "/v1/customers/acme/key"),
-        ("DELETE", "/v1/customers/acme"),
-    ],
-)
+@pytest.mark.parametrize(("method", "path"), ONLY_OPERATOR)
 async def test_customers_cannot_manage_customers(conn, acme, method, path):
     before = await everything(conn)
     body = {"id": "new", "name": "New"}
