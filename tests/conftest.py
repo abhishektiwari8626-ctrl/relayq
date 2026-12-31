@@ -12,8 +12,9 @@ import psycopg
 import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-from support import CrashablePostgres, WorkerProcess
+from support import WorkerProcess
 
+from chaos.postgres import CrashablePostgres
 from relayq.cli import migrate
 
 SERVER = os.environ.get("RELAYQ_TEST_SERVER", "postgresql://relayq@127.0.0.1:54329/relayq")
