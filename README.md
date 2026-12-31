@@ -41,15 +41,13 @@ full results and how to repeat them](docs/chaos.md).
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     app[Your application] -- "POST /v1/events" --> api[API]
-    api -- "event and jobs,<br>one transaction" --> db[(PostgreSQL)]
-    db -- "claim with SKIP LOCKED,<br>get a lease and a fence" --> w1[Worker 1]
-    db --> w2[Worker 2]
-    w1 -- "renew the lease" --> db
-    w1 -- "signed webhook" --> r[Receivers]
-    w2 --> r
-    db --> dash[Dashboard<br>and metrics]
+    api -- "event and jobs in one transaction" --> db[(PostgreSQL)]
+    db -- "claim: a lease and a fence" --> w[Workers]
+    w -- "renew the lease, save the result" --> db
+    db --> dash[Dashboard and metrics]
+    w -- "signed webhook" --> r[Receivers]
 ```
 
 1. **The event and its jobs are saved in one transaction,** before the API answers. There is
