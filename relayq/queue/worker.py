@@ -23,6 +23,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Self
 
+from prometheus_client import Counter, Histogram
 from psycopg import AsyncConnection, OperationalError
 
 from relayq.queue import queue
@@ -32,6 +33,16 @@ from relayq.queue.queue import Job
 log = logging.getLogger(__name__)
 
 Handler = Callable[[Job], Awaitable[None]]
+
+CLAIM_SECONDS = Histogram(
+    "claim_duration_seconds",
+    "How long the database takes to hand out jobs",
+    buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1),
+)
+REAPED = Counter("reaped_total", "Jobs taken back from workers that stopped renewing their lease")
+STALE_WRITES = Counter(
+    "stale_writes_rejected_total", "Results refused because the job belonged to somebody else"
+)
 
 RECONNECT_PAUSE = 0.5  # seconds between tries while the database is down
 
@@ -185,9 +196,10 @@ class Worker:
             # Read the clock before asking. The database starts the lease later
             # than this, so we always give up before it does.
             asked = time.monotonic()
-            jobs = await queue.claim(
-                conn, worker=self.name, limit=limit, lease_seconds=self._settings.lease_seconds
-            )
+            with CLAIM_SECONDS.time():
+                jobs = await queue.claim(
+                    conn, worker=self.name, limit=limit, lease_seconds=self._settings.lease_seconds
+                )
         except OperationalError as e:
             # If the claim was saved and only the answer got lost, nobody runs
             # those jobs. The reaper returns them once their leases expire.
@@ -258,6 +270,7 @@ class Worker:
                 # On a second try this may also mean that the first one was saved
                 # and only the answer got lost. Either way there is nothing to do.
                 if not await write(await self._db.connection()):
+                    STALE_WRITES.inc()
                     log.warning("job %s: lease lost, result refused", held.job.id)
                 return
             except OperationalError as e:
@@ -300,6 +313,7 @@ class Worker:
             pause = self._settings.lease_seconds / 2 * random.uniform(0.8, 1.2)
             try:
                 reaped = await queue.reap(await self._db.connection())
+                REAPED.inc(len(reaped))
                 for job_id, state in reaped:
                     log.warning("job %s: lease expired, now %s", job_id, state)
                 if reaped:
