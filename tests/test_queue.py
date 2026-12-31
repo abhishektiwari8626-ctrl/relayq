@@ -382,6 +382,15 @@ async def test_a_long_lane_leaves_room_for_the_others(conn):
     assert await claimed_lanes(conn, limit=10, lane_limit=5) == [*"aaaaa", "b", "b", "c"]
 
 
+async def test_a_retry_planned_for_later_does_not_hold_up_newer_jobs_of_its_lane(conn):
+    later = datetime.now(UTC) + timedelta(hours=1)
+    for lane in "abc":
+        await queue.enqueue(conn, "k", lane=lane, run_at=later)
+    await fill(conn, a=1, b=1, c=1)
+
+    assert await claimed_lanes(conn) == ["a", "b", "c"]
+
+
 async def test_a_busy_lane_gets_only_the_room_that_is_left(conn):
     await fill(conn, a=9, b=9, c=9)
 

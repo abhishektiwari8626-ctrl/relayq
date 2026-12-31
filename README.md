@@ -29,15 +29,15 @@ and the workers' own logs have to agree.
 | Three runs together | |
 |---|---|
 | Events sent | 18,000 |
-| Workers killed | 159 |
+| Workers killed | 154 |
 | Workers frozen for longer than their lease | 30 |
-| ...that woke up holding jobs they had lost | 19 |
+| ...that woke up holding jobs they had lost | 20 |
 | Database crashes | 6 |
-| Attempts cut off in the middle | 4,114 |
+| Attempts cut off in the middle | 3,728 |
 | **Events lost** | **0** |
 | **Events that reached somebody else's receiver** | **0** |
 | **Results accepted from a worker that had lost the job** | **0** |
-| Webhooks received more than once | 2,778 |
+| Webhooks received more than once | 2,360 |
 
 The last line is the price, and it is on purpose: see the promises below. A test that cannot
 fail proves nothing, so the protections were also removed, one after the other. [The full

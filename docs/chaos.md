@@ -16,12 +16,12 @@ the receiver's list and the workers' own logs. Any broken promise fails the run.
 |---|---|---|---|---|
 | Events sent | 6,000 | 6,000 | 6,000 | 18,000 |
 | Workers killed at random | 40 | 40 | 40 | 120 |
-| Workers killed by their own job | 12 | 15 | 12 | 39 |
+| Workers killed by their own job | 9 | 14 | 11 | 34 |
 | Workers frozen longer than their lease | 10 | 10 | 10 | 30 |
-| ...that woke up holding lost jobs | 9 | 3 | 7 | 19 |
+| ...that woke up holding lost jobs | 9 | 5 | 6 | 20 |
 | Database crashes | 2 | 2 | 2 | 6 |
 | Receivers paused for a while | 10 | 10 | 10 | 30 |
-| Attempts cut off in the middle | 1,544 | 1,137 | 1,433 | 4,114 |
+| Attempts cut off in the middle | 1,427 | 1,026 | 1,275 | 3,728 |
 | **Events lost** (delivery not `succeeded`) | 0 | 0 | 0 | 0 |
 | Events the receiver never got | 0 | 0 | 0 | 0 |
 | **Webhooks that reached the wrong receiver** | 0 | 0 | 0 | 0 |
@@ -32,7 +32,7 @@ the receiver's list and the workers' own logs. Any broken promise fails the run.
 | Completions accepted without holding the lease | 0 | 0 | 0 | 0 |
 | Attempts left without an outcome | 0 | 0 | 0 | 0 |
 | Harmful jobs that ended `dead` (of 23) | 23 | 23 | 23 | 69 |
-| Webhooks received more than once | 1,020 | 798 | 960 | 2,778 |
+| Webhooks received more than once | 895 | 659 | 806 | 2,360 |
 
 Measured on Linux (Docker Desktop, Python 3.12, PostgreSQL 16), three runs at the same
 time. The seed fixes the plan of faults but not the exact timing, so your numbers will
