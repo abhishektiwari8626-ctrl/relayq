@@ -7,7 +7,7 @@
 <section class="stage title">
   <p class="back"><a href="/live">Board</a></p>
   <h1>{{ verdict(deliveries) if event.type == TEST else event.type }}</h1>
-  <p class="advice">Accepted <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M:%S") }} UTC</time> as <code>{{ event.id }}</code></p>
+  <p class="advice">Accepted <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M:%S") }} UTC</time> as <code>{{ event.id }}</code>{% if operator and event.customer != DEFAULT %} for {{ event.customer }}{% endif %}</p>
   {% for d in deliveries %}
   {% set at = 3 if d.state == "succeeded" else 2 if d.state == "running" else 1 %}
   <div class="journey at-{{ at }} {{ d.state }}" aria-hidden="true">
@@ -20,8 +20,8 @@
   {% for d in deliveries %}
   <section class="delivery">
     <div class="delivery-head">
-      <h2 class="url">{{ d.url }}</h2>
-      {% if signed_in and d.state == "dead" %}
+      <h2 class="url">{% if signed_in and not d.deleted %}<a href="/receivers/{{ d.endpoint_id }}">{{ d.url }}</a>{% else %}{{ d.url }}{% endif %}</h2>
+      {% if signed_in and d.state == "dead" and not d.deleted %}
       <form method="post" action="/jobs/{{ d.job_id }}/replay"><input type="hidden" name="event" value="{{ event.id }}"><button>Replay</button></form>
       {% endif %}
     </div>
@@ -38,7 +38,7 @@
       <li class="{{ a.outcome or 'running' }}">
         <time datetime="{{ a.started_at.isoformat() }}">{{ a.started_at.strftime("%H:%M:%S") }}</time>
         <div>
-          <p><span class="result {{ a.outcome or 'running' }}">{{ OUTCOMES[a.outcome] }}</span>{% if a.finished_at %} after {{ (a.finished_at - a.started_at).total_seconds() | duration }}{% endif %} by worker {{ a.worker | worker }}</p>
+          <p><span class="result {{ a.outcome or 'running' }}">{{ OUTCOMES[a.outcome] }}</span>{% if a.finished_at %} after {{ (a.finished_at - a.started_at).total_seconds() | duration }}{% endif %}{% if a.worker %} by worker {{ a.worker | worker }}{% endif %}</p>
           {% if a.outcome == "lease_expired" %}<p class="why">The worker stopped renewing its lease, so the job was given to another one. The receiver may have got this webhook.</p>
           {% elif a.error %}<p class="why">{{ a.error }}</p>{% endif %}
         </div>
@@ -47,7 +47,7 @@
     </ol>
   </section>
   {% else %}
-  <p class="empty">No endpoint was enabled when this event arrived, so there was nobody to deliver it to.</p>
+  <p class="empty">No receiver wanted this type of event when it arrived, so there was nobody to deliver it to.</p>
   {% endfor %}
 
   {% if payload is not none %}

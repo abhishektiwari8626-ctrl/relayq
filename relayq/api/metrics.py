@@ -21,7 +21,7 @@ async def metrics(conn: AsyncConnection) -> bytes:
     jobs = dict.fromkeys(STATES, 0) | {row["state"]: row["number"] for row in found}
     found = await fetch(conn, "attempt_counts")
     attempts = dict.fromkeys(OUTCOMES, 0) | {row["outcome"]: row["number"] for row in found}
-    [oldest] = await fetch(conn, "oldest_ready")
+    [oldest] = await fetch(conn, "oldest_ready", customer=None)
     [transaction] = await fetch(conn, "oldest_transaction")
     dead_rows = {row["table"]: row["number"] for row in await fetch(conn, "dead_tuples")}
 
@@ -30,8 +30,13 @@ async def metrics(conn: AsyncConnection) -> bytes:
             yield _by("state", GaugeMetricFamily, "jobs_total", "Jobs by state", jobs)
             yield GaugeMetricFamily(
                 "oldest_ready_age_seconds",
-                "How long the oldest job has been waiting for a worker. Alert on this one.",
+                "How long the oldest due job has been waiting, for a worker or its receiver",
                 oldest["age"],
+            )
+            yield GaugeMetricFamily(
+                "oldest_unserved_age_seconds",
+                "The same, without endpoints that a worker is busy with. Alert on this one.",
+                oldest["unserved"],
             )
             yield GaugeMetricFamily(
                 "oldest_transaction_age_seconds",

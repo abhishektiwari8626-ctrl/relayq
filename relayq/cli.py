@@ -14,6 +14,7 @@ from relayq.api.app import create_app
 from relayq.db import make_pool
 from relayq.queue.worker import Settings, Worker, serve
 from relayq.webhooks.deliver import KIND, Deliverer, http_client
+from relayq.webhooks.housekeeping import keep_house
 
 # Applied in this order, each exactly once. A file that has been deployed is
 # never edited again; a schema change is a new file at the end of this list.
@@ -22,6 +23,7 @@ MIGRATIONS = [
     ("webhooks-001", resources.files("relayq.webhooks") / "schema.sql"),
     ("api-001", resources.files("relayq.api") / "schema.sql"),
     ("queue-002", resources.files("relayq.queue") / "002_lanes.sql"),
+    ("webhooks-002", resources.files("relayq.webhooks") / "002_customers.sql"),
 ]
 
 # Any fixed number works, as long as every copy of this program uses the same one.
@@ -83,7 +85,12 @@ def main() -> None:
             if not port.isdecimal():
                 parser.error("METRICS_PORT must be a port number")
             start_http_server(int(port), os.environ.get("METRICS_HOST", "127.0.0.1"))
-        task = run_worker(dsn, Settings.from_env(os.environ), allow_insecure=insecure)
+        days = os.environ.get("RETENTION_DAYS", "30")
+        if not (days.isascii() and days.isdigit()) or int(days) > 36_500:
+            parser.error("RETENTION_DAYS must be a number of days, or 0 to keep everything")
+        task = run_worker(
+            dsn, Settings.from_env(os.environ), allow_insecure=insecure, retention_days=int(days)
+        )
     else:
         key = os.environ.get("API_KEY", "")
         if len(key) < 16:
@@ -97,10 +104,17 @@ def main() -> None:
         runner.run(task)
 
 
-async def run_worker(dsn: str, settings: Settings, *, allow_insecure: bool) -> None:
+async def run_worker(
+    dsn: str, settings: Settings, *, allow_insecure: bool, retention_days: int
+) -> None:
     async with make_pool(dsn, max_size=5) as pool, http_client() as client:
         deliver = Deliverer(pool, client, allow_insecure=allow_insecure)
-        await serve(Worker(dsn, {KIND: deliver}, settings))
+        housekeeping = asyncio.create_task(keep_house(pool, retention_days=retention_days))
+        try:
+            await serve(Worker(dsn, {KIND: deliver}, settings))
+        finally:
+            housekeeping.cancel()
+            await asyncio.wait([housekeeping])
 
 
 if __name__ == "__main__":

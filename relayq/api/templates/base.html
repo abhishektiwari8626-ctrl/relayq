@@ -16,6 +16,7 @@
   <header class="top stage">
     <a class="wordmark" href="/"><svg viewBox="0 0 30 22" aria-hidden="true"><rect class="first" x="0" y="2" width="17" height="7" rx="2"/><rect class="second" x="13" y="13" width="17" height="7" rx="2"/></svg>relayq</a>
     {% block tools %}{% endblock %}
+    {% if operator %}<a class="quiet" href="/customers">Customers</a>{% endif %}
     {% if signed_in %}
     <form method="post" action="/logout"><button class="quiet">Sign out</button></form>
     {% else %}

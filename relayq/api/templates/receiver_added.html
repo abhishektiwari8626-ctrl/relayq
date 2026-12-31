@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ "Receiver added" if endpoint else "Add a receiver" }}{% endblock %}
+{% block main %}
+<div class="page">
+  <p class="back"><a href="/live">Board</a></p>
+  {% if endpoint %}
+  <h1>Receiver added</h1>
+  <p class="advice"><span class="url">{{ endpoint.url }}</span> now gets {{ ("only " + endpoint.event_types | join(", ")) if endpoint.event_types else "every event" }}{% if endpoint.customer != DEFAULT %} of {{ endpoint.customer }}{% endif %}.</p>
+  <h2>Its secret</h2>
+  <p class="advice">The receiver uses it to check that a webhook really comes from you. Copy it now, because it is not shown again.</p>
+  <pre tabindex="0"><code>{{ endpoint.secret }}</code></pre>
+  <form class="after" method="post" action="/endpoints/{{ endpoint.id }}/test"><button class="primary">Send a test</button></form>
+  {% else %}
+  <h1>Add a receiver</h1>
+  {% include "_add_receiver.html" %}
+  {% endif %}
+</div>
+{% endblock %}

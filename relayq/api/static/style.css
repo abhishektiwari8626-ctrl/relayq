@@ -110,7 +110,7 @@ code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; fon
 .wordmark:hover .first { transform: translateX(13px); }
 .wordmark:hover .second { transform: translateX(-13px); }
 
-button, .button, .quiet, input { font: inherit; border-radius: 8px; min-height: 2.75rem; }
+button, .button, .quiet, input, select { font: inherit; border-radius: 8px; min-height: 2.75rem; }
 button, .button, a.quiet {
   display: inline-flex; align-items: center; padding: 0 1.1rem; cursor: pointer;
   border: 1.5px solid var(--ink); background: transparent; color: var(--ink);
@@ -126,7 +126,7 @@ button.primary, .button.primary { background: var(--yellow); border-color: var(-
 button.primary:hover, .button.primary:hover { background: #ffc04a; border-color: #ffc04a; }
 button[aria-disabled="true"] { opacity: 0.75; cursor: default; transform: none; }
 button[hidden] { display: none; }
-input {
+input, select {
   width: 100%; padding: 0 0.85rem; border: 1.5px solid var(--soft);
   background: var(--page); color: var(--ink);
 }
@@ -207,7 +207,8 @@ input::placeholder { color: var(--soft); opacity: 1; }
 .columns section + section { margin-top: 2.75rem; }
 .add { margin-top: 1.25rem; max-width: 34rem; }
 .add label { display: block; margin-bottom: 0.35rem; font-weight: 620; }
-.add > div { display: flex; gap: 0.5rem; }
+.add :is(input, select, p) + label { margin-top: 1rem; }
+.add button { margin-top: 1.1rem; }
 .add p { margin-top: 0.4rem; color: var(--soft); font-size: 0.9375rem; }
 .add .problem { color: var(--bad); }
 .empty { color: var(--soft); max-width: 52ch; }
@@ -228,6 +229,7 @@ td .why { display: inline-block; max-width: 18rem; overflow: hidden; text-overfl
 .result.running::before { background: var(--yellow); border-color: #b87600; }
 .result.succeeded::before { background: var(--done); }
 .result.failed::before { background: var(--failed); border-color: var(--bad); }
+.result.paused::before { background: transparent; border-color: var(--soft); }
 .result.lease_expired::before, .result.released::before { border-style: dashed; border-color: var(--ink); }
 .changed .result::before { animation: land 360ms var(--ease); }
 @keyframes land { from { transform: scaleX(1.9); } }
@@ -258,6 +260,22 @@ td .why { display: inline-block; max-width: 18rem; overflow: hidden; text-overfl
 .attempts time { color: var(--soft); }
 pre { margin-top: 0.75rem; padding: 1rem 1.1rem; max-height: 28rem; overflow: auto; background: var(--tint); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .page .add, .after { margin-top: 1.75rem; }
+
+.address { font-size: clamp(1.5rem, 1rem + 2vw, 2.4rem); overflow-wrap: anywhere; }
+.title .actions { margin-top: 1.75rem; }
+.counts .text dd { font-size: 1.5rem; line-height: 1.65; }
+.only { padding: 0.25rem var(--edge) 0.75rem; }
+.danger { margin-top: 2.75rem; }
+.danger summary { cursor: pointer; min-height: 2.75rem; padding: 0.6rem 0; color: var(--soft); font-weight: 620; }
+.danger summary:hover { color: var(--ink); }
+.danger p { margin-bottom: 0.75rem; max-width: 52ch; }
+.danger form + form { margin-top: 1.5rem; }
+.final { background: var(--carmine); border-color: var(--carmine); color: #fff; }
+.final:hover { background: #82101f; border-color: #82101f; }
+.people li { align-items: start; }
+.people .danger { margin: 0; max-width: 24rem; }
+.people .danger:not([open]) summary { text-align: right; }
+.people code { margin-left: 0.4rem; color: var(--soft); font-weight: 420; }
 
 /* From the database to a worker to the receiver. */
 .journey {
@@ -353,10 +371,10 @@ mark { background: var(--yellow); color: var(--night); border-radius: 3px; paddi
   .find { order: 3; width: 100%; }
   .summary { grid-template-columns: minmax(0, 1fr); }
   .try { grid-area: auto; padding-top: 1.5rem; }
-  .add > div { flex-direction: column; }
-  .add button { justify-content: center; }
+  .add button { width: 100%; justify-content: center; }
   .counts { gap: 1.1rem 1.6rem; }
-  .actions, .actions > * { width: 100%; justify-content: center; }
+  .actions, .actions > *, .actions button { width: 100%; justify-content: center; }
+  .people li { flex-direction: column; }
   .hero .lost { margin-left: 0; text-align: left; }
   .story { min-height: 4.5em; }
   .lane-name { font-size: 0.9375rem; font-stretch: 92%; }

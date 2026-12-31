@@ -8,6 +8,7 @@
 <button class="quiet" id="pause" type="button" hidden>Pause</button>
 {% endblock %}
 {% block main %}
+{% if operator and scope %}<p class="only stage">You see only <strong>{{ scope }}</strong>. <a href="/live">Show all customers</a></p>{% endif %}
 <p id="stale" class="stale" role="status" hidden></p>
 <section class="summary stage">
   {% if not signed_in %}<p class="what-is">{{ ABOUT }}</p>{% endif %}
@@ -20,6 +21,7 @@
   {% endif %}
 </section>
 
+{% if workers %}
 <section class="track stage" aria-labelledby="track-title">
   <div class="track-head">
     <div>
@@ -36,6 +38,7 @@
   <div id="track" class="lanes"></div>
   <p id="handover" class="handover" role="status"></p>
 </section>
+{% endif %}
 
 <div class="columns">
   <section aria-labelledby="attempts-title">

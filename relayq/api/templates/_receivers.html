@@ -3,15 +3,17 @@
   {% for r in receivers %}
   <li>
     <div>
-      <p class="url what" title="{{ r.url }}">{{ r.url | replace("https://", "") | replace("http://", "") }}</p>
+      <p class="url what" title="{{ r.url }}">{% if signed_in %}<a id="receiver-{{ r.id }}" href="/receivers/{{ r.id }}">{{ r.url | replace("https://", "") | replace("http://", "") }}</a>{% else %}{{ r.url | replace("https://", "") | replace("http://", "") }}{% endif %}</p>
       <p class="why">
         {%- if not r.enabled %}Turned off: {{ r.disabled_reason }}
+        {%- elif r.paused %}<span class="result paused">Paused</span>{% if r.waiting %}, {{ "{:,}".format(r.waiting) }} waiting{% endif %}
         {%- elif r.outcome == "succeeded" %}<span class="result succeeded">Delivered {{ r.finished_at | ago }}</span>
         {%- elif r.outcome %}<span class="result failed">Failed {{ r.finished_at | ago }}</span>{% if r.error %}: {{ r.error | truncate(80) }}{% endif %}
         {%- else %}No recent delivery{% endif -%}
       </p>
+      {% if whose or r.event_types %}<p class="why">{% if whose %}{{ r.customer }}{% endif %}{% if whose and r.event_types %}, {% endif %}{% if r.event_types %}only {{ r.event_types | join(", ") | truncate(80) }}{% endif %}</p>{% endif %}
     </div>
-    {% if signed_in and r.enabled %}<form method="post" action="/endpoints/{{ r.id }}/test"><button id="test-{{ r.id }}">Send a test<span class="hidden"> to receiver {{ r.id }}</span></button></form>{% endif %}
+    {% if signed_in and r.enabled and not r.paused %}<form method="post" action="/endpoints/{{ r.id }}/test"><button id="test-{{ r.id }}">Send a test<span class="hidden"> to receiver {{ r.id }}</span></button></form>{% endif %}
   </li>
   {% endfor %}
 </ul>

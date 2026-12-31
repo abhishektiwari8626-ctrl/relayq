@@ -46,6 +46,7 @@ def dsn(migrated_database):
         conn.execute(
             "TRUNCATE jobs, job_attempts, endpoints, events, paused_lanes RESTART IDENTITY"
         )
+        conn.execute("DELETE FROM customers WHERE id <> 'default'")
     return migrated_database
 
 
