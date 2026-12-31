@@ -2,6 +2,9 @@
 
 A webhook delivery service on PostgreSQL that does not lose work when its workers crash.
 
+**[See it live: relayq.onrender.com](https://relayq.onrender.com)**. Crash a worker on the front
+page, in a simulation. The first visit can take a minute, because free hosting falls asleep.
+
 ![Three workers deliver webhooks. One is killed, its leases run out, and another worker finishes its jobs.](docs/killed-worker.gif)
 
 *A real recording, made by `python -m chaos.record`. The first worker is killed, its leases
@@ -15,8 +18,8 @@ One relayq can serve many customers. Each has receivers, events and a key of the
 sees nothing of the others. They choose which events a receiver gets, pause it, and replay
 what it missed, in the dashboard or with the [API](docs/usage.md#api).
 
-There is no live demo yet. [Deploying it](deploy/README.md) takes four steps and about $25 a
-month.
+The live site runs on [free hosting](docs/free-hosting.md). For one that never sleeps, there is a
+[setup for AWS](deploy/README.md) with two workers, for about $25 a month.
 
 ## Does it really not lose anything?
 
@@ -83,7 +86,6 @@ and the command that kills each worker. Press "Send a test" to follow one event 
 arrives, then kill a worker and watch the others finish its jobs.
 
 [Using it](docs/usage.md) explains the API, what receivers get, the settings and the metrics.
-[Free hosting](docs/free-hosting.md) puts it online without paying, and [deploy/](deploy) on AWS.
 [examples/](examples) has a receiver to copy and a guide for sending notifications to Discord.
 
 ## What it promises
