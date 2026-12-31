@@ -19,6 +19,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from relayq.api.queries import fetch
 from relayq.queue import queue
+from relayq.sql import load_queries
 from relayq.webhooks import store
 from relayq.webhooks.ssrf import UnsafeTarget
 
@@ -34,6 +35,7 @@ ABOUT = (
     "relayq delivers webhooks. An app sends an event once. relayq saves it and keeps trying to"
     " deliver it, for hours if it has to, even if its own workers crash."
 )
+SOURCE = "https://github.com/abhishektiwari8626-ctrl/relayq"
 TEST = "relayq.test"  # the type of the events that the test button sends
 TEST_PAYLOAD = json.dumps(
     {"type": TEST, "message": "A test from the relayq dashboard. If you can read this, it arrived."}
@@ -52,6 +54,12 @@ OUTCOME_NAMES = {
     "failed": "Failed",
     "lease_expired": "Worker lost",
     "released": "Handed back",
+}
+# The product page shows the statements that really run, with the part that matters marked.
+SHOWN_SQL = {
+    "save": ("relayq.webhooks", "insert_event", "ON CONFLICT (idempotency_key) DO NOTHING"),
+    "lease": ("relayq.queue", "claim", "FOR UPDATE SKIP LOCKED"),
+    "fence": ("relayq.queue", "complete", "fence = %(fence)s"),
 }
 HEADERS = {
     # Whatever a template bug lets through, no script runs that is not one of our files.
@@ -177,6 +185,12 @@ def verdict(deliveries: list[dict[str, Any]]) -> str:
     return "Sending your test"
 
 
+def shown_sql(name: str) -> tuple[str, str, str]:
+    """A statement of ours in three pieces: before, in and after the part to mark."""
+    package, query, marked = SHOWN_SQL[name]
+    return load_queries(package)[query].strip().partition(marked)
+
+
 def worker_name(name: str) -> str:
     """`host-pid-random` as something to recognise. In a container the pid is always 1."""
     host, _, rest = name.rpartition("-")[0].rpartition("-")
@@ -193,7 +207,8 @@ def dashboard(
     templates = Jinja2Templates(HERE / "templates")
     templates.env.filters |= {"ago": ago, "duration": duration, "worker": worker_name}
     templates.env.globals |= {"STATES": STATE_NAMES, "OUTCOMES": OUTCOME_NAMES, "explain": explain}
-    templates.env.globals |= {"ABOUT": ABOUT, "TEST": TEST, "verdict": verdict}
+    templates.env.globals |= {"ABOUT": ABOUT, "SOURCE": SOURCE, "TEST": TEST}
+    templates.env.globals |= {"verdict": verdict}
     board = _Board(pool)
 
     def signed_in(request: Request) -> bool:
@@ -248,7 +263,16 @@ def dashboard(
             },
         }
 
+    sql = {name: shown_sql(name) for name in SHOWN_SQL}
+
     @router.get("/")
+    async def home(request: Request) -> HTMLResponse:
+        """The board for whoever works here, and what relayq is for everybody else."""
+        if signed_in(request):
+            return await show_board(request, True)
+        return page(request, "welcome.html", sql=sql)
+
+    @router.get("/live")
     async def show_board(request: Request, private: Private) -> HTMLResponse:
         return page(request, "board.html", parts=await parts(private))
 

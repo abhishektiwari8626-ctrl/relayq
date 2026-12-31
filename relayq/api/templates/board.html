@@ -9,7 +9,7 @@
 {% endblock %}
 {% block main %}
 <p id="stale" class="stale" role="status" hidden></p>
-<section class="summary">
+<section class="summary stage">
   {% if not signed_in %}<p class="what-is">{{ ABOUT }}</p>{% endif %}
   <div data-part="summary">{{ parts.html.summary | safe }}</div>
   {% if signed_in %}
@@ -20,7 +20,7 @@
   {% endif %}
 </section>
 
-<section class="track" aria-labelledby="track-title">
+<section class="track stage" aria-labelledby="track-title">
   <div class="track-head">
     <div>
       <h2 id="track-title">Workers, last 60 seconds</h2>

@@ -17,8 +17,8 @@ KEY = "key-for-the-browser-test"
 
 
 @contextlib.contextmanager
-def signed_in(url):
-    """A page of the dashboard. Fails if a script on it does."""
+def visitor():
+    """A page in a real browser. Fails if a script on it does."""
     with sync_playwright() as playwright:
         try:
             browser = playwright.chromium.launch()
@@ -30,12 +30,19 @@ def signed_in(url):
         page.set_default_timeout(10_000)
         problems = []
         page.on("pageerror", lambda error: problems.append(str(error)))
-        page.goto(url)
-        page.get_by_label("API key").fill(KEY)
-        page.get_by_role("button", name="Sign in").click()
         yield page
         browser.close()
     assert problems == []
+
+
+@contextlib.contextmanager
+def signed_in(url):
+    with visitor() as page:
+        page.goto(url)
+        page.get_by_role("link", name="Sign in").click()
+        page.get_by_label("API key").fill(KEY)
+        page.get_by_role("button", name="Sign in").click()
+        yield page
 
 
 def watch(url, kill):
@@ -97,6 +104,31 @@ def replay(url):
     with signed_in(url) as page:
         page.get_by_role("button", name="Replay").click()
         expect(page.get_by_text("No delivery has given up")).to_be_visible(timeout=10_000)
+
+
+def play(url):
+    """Crash two workers of the simulation, and see that every event is still accounted for."""
+    with visitor() as page:
+        page.goto(url)
+        story = page.locator("#handover")
+        page.get_by_role("button", name="Crash a worker").click()  # takes the busiest one
+        expect(story).to_contain_text(re.compile("^Worker [123] crashed while it held [1-4] job"))
+        victim = story.text_content()[: len("Worker 1")]
+        expect(page.get_by_role("button", name=f"{victim} is restarting")).to_be_visible()
+        expect(story).to_have_text(
+            re.compile(f"^{victim} went silent. [1-4] jobs? moved to Worker [123]")
+        )
+        page.get_by_role("button", name=re.compile("^Crash Worker")).first.click()
+        expect(page.get_by_role("button", name="is restarting")).to_have_count(2)
+        read = "() => [...document.querySelectorAll('[data-count]')].map(n => +n.textContent)"
+        sent, moving, delivered, _, lost = page.evaluate(read)
+        assert (sent - moving - delivered, lost) == (0, 0)
+        assert delivered > 0
+
+
+async def test_visitors_can_crash_a_worker_on_the_product_page(dashboard):
+    url, _ = dashboard
+    await asyncio.to_thread(play, url)
 
 
 async def test_the_replay_button_works_in_a_real_browser(conn, dashboard):

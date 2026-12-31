@@ -2,6 +2,7 @@
 
 const main = document.getElementById("event");
 const said = document.getElementById("said");
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const news = (page) => [...page.querySelectorAll("h1, .next")].map((e) => e.textContent).join(". ");
 
 async function look() {
@@ -13,7 +14,15 @@ async function look() {
         const fresh = page.getElementById("event");
         if (!fresh) return location.reload(); // signed out
         const before = news(main);
-        if (main.innerHTML !== fresh.innerHTML) main.innerHTML = fresh.innerHTML; // our own template
+        const replace = () => {
+          if (main.innerHTML !== fresh.innerHTML) main.innerHTML = fresh.innerHTML; // our own template
+        };
+        // The browser moves the baton from its old place to its new one, where it can.
+        if (news(fresh) !== before && document.startViewTransition && !calm.matches) {
+          const change = document.startViewTransition(replace);
+          change.ready.catch(() => {}); // skipped, for example in a hidden tab
+          await change.updateCallbackDone;
+        } else replace();
         if (news(main) !== before) said.textContent = news(main);
         main.toggleAttribute("data-unfinished", fresh.hasAttribute("data-unfinished"));
       }

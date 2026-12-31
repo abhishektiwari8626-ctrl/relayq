@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#093e39">
   <title>{% block title %}relayq{% endblock %}</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/archivo.woff2" as="font" type="font/woff2" crossorigin>
@@ -12,12 +13,12 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="top">
-    <a class="wordmark" href="/">relayq</a>
+  <header class="top stage">
+    <a class="wordmark" href="/"><svg viewBox="0 0 30 22" aria-hidden="true"><rect class="first" x="0" y="2" width="17" height="7" rx="2"/><rect class="second" x="13" y="13" width="17" height="7" rx="2"/></svg>relayq</a>
     {% block tools %}{% endblock %}
     {% if signed_in %}
     <form method="post" action="/logout"><button class="quiet">Sign out</button></form>
-    {% elif public %}
+    {% else %}
     <a class="quiet" href="/login">Sign in</a>
     {% endif %}
   </header>

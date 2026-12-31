@@ -2,7 +2,7 @@
 {% block title %}{{ "Receiver added" if endpoint else "Add a receiver" }}{% endblock %}
 {% block main %}
 <div class="page">
-  <p class="back"><a href="/">Board</a></p>
+  <p class="back"><a href="/live">Board</a></p>
   {% if endpoint %}
   <h1>Receiver added</h1>
   <p class="advice"><span class="url">{{ endpoint.url }}</span> now gets every event.</p>

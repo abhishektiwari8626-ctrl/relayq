@@ -3,11 +3,20 @@
 {% block head %}<script src="/static/event.js" type="module"></script>{% endblock %}
 {% block main %}
 <p id="said" class="hidden" role="status"></p>
-<div class="page" id="event"{% if deliveries | selectattr("state", "in", ["ready", "running"]) | list %} data-unfinished{% endif %}>
-  <p class="back"><a href="/">Board</a></p>
+<div id="event"{% if deliveries | selectattr("state", "in", ["ready", "running"]) | list %} data-unfinished{% endif %}>
+<section class="stage title">
+  <p class="back"><a href="/live">Board</a></p>
   <h1>{{ verdict(deliveries) if event.type == TEST else event.type }}</h1>
   <p class="advice">Accepted <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M:%S") }} UTC</time> as <code>{{ event.id }}</code></p>
-
+  {% for d in deliveries %}
+  {% set at = 3 if d.state == "succeeded" else 2 if d.state == "running" else 1 %}
+  <div class="journey at-{{ at }} {{ d.state }}" aria-hidden="true">
+    <span class="line"></span><span class="baton"></span>
+    <span class="stop">Saved</span><span class="stop">Worker</span><span class="stop">Receiver</span>
+  </div>
+  {% endfor %}
+</section>
+<div class="page">
   {% for d in deliveries %}
   <section class="delivery">
     <div class="delivery-head">
@@ -46,5 +55,6 @@
   <p class="advice">Exactly the bytes that are signed and sent.</p>
   <pre tabindex="0"><code>{{ payload }}</code></pre>
   {% endif %}
+</div>
 </div>
 {% endblock %}
