@@ -50,6 +50,10 @@ run "server_and_database" {
     error_message = "IMDSv2 is required, and containers must not reach it."
   }
   assert {
+    condition     = { for p in aws_db_parameter_group.main.parameter : p.name => p.value }["idle_in_transaction_session_timeout"] == "60000"
+    error_message = "A forgotten transaction must not stay open: it slows down the whole queue."
+  }
+  assert {
     condition     = output.url == "https://203-0-113-7.sslip.io"
     error_message = "Without a domain the address has to make up its own."
   }

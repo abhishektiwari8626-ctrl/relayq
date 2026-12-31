@@ -22,6 +22,7 @@ async def metrics(conn: AsyncConnection) -> bytes:
     found = await fetch(conn, "attempt_counts")
     attempts = dict.fromkeys(OUTCOMES, 0) | {row["outcome"]: row["number"] for row in found}
     [oldest] = await fetch(conn, "oldest_ready")
+    [transaction] = await fetch(conn, "oldest_transaction")
     dead_rows = {row["table"]: row["number"] for row in await fetch(conn, "dead_tuples")}
 
     class Collector:
@@ -31,6 +32,11 @@ async def metrics(conn: AsyncConnection) -> bytes:
                 "oldest_ready_age_seconds",
                 "How long the oldest job has been waiting for a worker. Alert on this one.",
                 oldest["age"],
+            )
+            yield GaugeMetricFamily(
+                "oldest_transaction_age_seconds",
+                "How long the oldest open transaction keeps VACUUM from cleaning up",
+                transaction["age"],
             )
             yield _by("outcome", CounterMetricFamily, "attempts", "Finished attempts", attempts)
             yield _by(

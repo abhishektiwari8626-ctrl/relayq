@@ -12,6 +12,12 @@ resource "aws_db_parameter_group" "main" {
     value = "1"
   }
 
+  # One forgotten transaction slows down the whole queue: see experiments/bloat.py.
+  parameter {
+    name  = "idle_in_transaction_session_timeout"
+    value = "60000"
+  }
+
   lifecycle { create_before_destroy = true }
 }
 

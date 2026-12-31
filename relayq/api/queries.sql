@@ -35,6 +35,14 @@ FROM jobs WHERE state = 'ready' AND run_at <= now();
 SELECT relname AS "table", n_dead_tup AS number FROM pg_stat_user_tables
 WHERE relid IN ('jobs'::regclass, 'job_attempts'::regclass, 'events'::regclass);
 
+-- name: oldest_transaction
+-- Seconds. While it is open, VACUUM may have to keep every row version newer than it.
+-- Sees the transactions of other roles only if this role may read pg_stat_activity.
+SELECT coalesce(extract(epoch FROM clock_timestamp() - min(xact_start)), 0)::float AS age
+FROM pg_stat_activity
+WHERE datname = current_database() AND backend_type = 'client backend'
+  AND pid <> pg_backend_pid();
+
 -- name: track
 -- What the workers did in the last seconds, and everything they are doing now.
 WITH shown AS (
