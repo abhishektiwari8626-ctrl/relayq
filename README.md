@@ -3,13 +3,29 @@
 A webhook delivery service on PostgreSQL that does not lose work when workers crash.
 The full plan is in [SPEC.md](SPEC.md).
 
-**Status: Phase 4 of 8.** The queue, the worker, the API and signed webhook delivery
-exist, and a chaos test tries to break them. The dashboard and `/metrics` come next.
-It has not been deployed anywhere yet.
+![Three workers deliver webhooks. One is killed, its leases run out, and another worker finishes its jobs.](docs/killed-worker.gif)
 
-## Try it
+*A real recording, made by `uv run python -m chaos.record`: the first worker is killed, its
+leases run out, and another worker finishes its two jobs.*
 
-Needs [uv](https://docs.astral.sh/uv/) and Docker. Set these variables first:
+**Status: Phase 5 of 8.** It has not been deployed anywhere yet.
+
+## See it work
+
+Needs [uv](https://docs.astral.sh/uv/) and Docker.
+
+```
+docker compose up -d --wait
+uv run python -m chaos.demo
+```
+
+This starts the API, three workers and a receiver that is slow and sometimes refuses. It
+prints the address of the dashboard, a key to sign in with, and the command that kills each
+worker. It uses a database of its own, `relayq_demo`, which it replaces on every start.
+
+## Run it yourself
+
+Set these variables first:
 
 | Variable | Value for a local try |
 |---|---|
@@ -37,6 +53,7 @@ Every `/v1` route needs the header `Authorization: Bearer <API_KEY>`.
 | `POST /v1/jobs/{id}/replay` | Tries a `dead` job again |
 | `POST /v1/jobs/{id}/cancel` | Cancels a waiting job |
 | `GET /healthz` | 200 only if the database answers. Needs no key. |
+| `GET /metrics` | Numbers for Prometheus. Needs no key, so do not expose it to the internet. |
 
 A `202` for an event means that it and its deliveries are committed. If you get no answer,
 or a 5xx, send the same request again with the same `Idempotency-Key` header: you get the
@@ -58,6 +75,35 @@ can verify them. **The same webhook can arrive more than once**, always with the
 Users choose the URLs, so each attempt looks the host up again, refuses it if any of its
 addresses is not public, and connects to exactly the address that was checked. Only
 `https` on port 443 is allowed, and the certificate must belong to the host name.
+
+## Dashboard
+
+`/` shows what every worker is doing. A white bar is a running job, and the thin line after
+"now" is the time the worker has left to renew its lease. Click a bar to see the event, its
+payload and every attempt. Deliveries that gave up have a Replay button.
+
+Sign in with the `API_KEY`. The browser gets a signed cookie that lasts 12 hours, not the
+key. With `PUBLIC_DASHBOARD=true` anyone may look without signing in, but sees only host
+names and status codes: no full URLs, payloads or answers, and no buttons.
+
+It is server-rendered HTML and one file of plain JavaScript, with nothing to build. All
+viewers together cost one look at the database per second.
+
+## Metrics
+
+The API reports what the database knows:
+
+| Metric | Meaning |
+|---|---|
+| `oldest_ready_age_seconds` | How long the oldest due job has waited. **Alert on this one:** it rises if workers are down, slow or too few. |
+| `jobs_total{state}` | Jobs by state |
+| `attempts_total{outcome}` | Finished attempts |
+| `dead_tuples{table}` | Old row versions that VACUUM has not removed |
+
+Each worker reports what only it can measure, if you set `METRICS_PORT`:
+`claim_duration_seconds`, `delivery_duration_seconds`, `reaped_total` and
+`stale_writes_rejected_total`. The last one counts results that were refused because the
+job already belonged to another worker.
 
 ## Chaos test
 
@@ -110,8 +156,12 @@ On Windows, workers are frozen by suspending the process, because there is no `S
 
 ```
 docker compose up -d --wait
+uv run playwright install chromium --only-shell
 uv run pytest
 ```
+
+One test kills a worker and reads the dashboard in a real browser. Without the second
+command it is skipped.
 
 The tests use a real PostgreSQL 16. They create their own temporary database and
 drop it afterwards. Two of them crash PostgreSQL on purpose. Those start their own
@@ -124,6 +174,8 @@ container for it and never touch the one from docker-compose.yml.
 | `LEASE_SECONDS` | 30 | How long a silent worker keeps its jobs. It renews them every quarter of this. |
 | `CONCURRENCY` | 20 | Jobs running at once in one process |
 | `SHUTDOWN_GRACE` | 20 | Seconds that running jobs get to finish after SIGTERM |
+| `METRICS_PORT` | off | Serves this worker's metrics on this port |
+| `METRICS_HOST` | 127.0.0.1 | The address for it |
 
 Whatever stops the process must wait longer than `SHUTDOWN_GRACE` before it kills
 it. `docker stop` waits only 10 seconds unless told otherwise.
@@ -137,4 +189,8 @@ it. `docker stop` waits only 10 seconds unless told otherwise.
   read the database can forge webhooks.
 - There is one API key for everything, and no route yet to list, enable or disable
   endpoints.
-- Events and finished jobs are never deleted.
+- Events and finished jobs are never deleted, and the dashboard and `/metrics` count all of
+  them each time. That gets slow with millions of jobs.
+
+The dashboard uses the typeface Archivo, under the
+[SIL Open Font License](relayq/api/static/archivo-LICENSE.txt).
