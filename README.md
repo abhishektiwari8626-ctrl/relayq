@@ -67,7 +67,8 @@ The queue is about 80 lines of SQL in [one file](relayq/queue/queries.sql).
 Needs [uv](https://docs.astral.sh/uv/) and Docker.
 
 ```
-git clone https://github.com/abhishektiwari8626-ctrl/relayq && cd relayq
+git clone https://github.com/abhishektiwari8626-ctrl/relayq
+cd relayq
 docker compose up -d --wait
 uv run python -m chaos.demo
 ```
