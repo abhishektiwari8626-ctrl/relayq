@@ -3,46 +3,112 @@
 {% block head %}<meta name="description" content="{{ ABOUT }}">
   <script src="/static/welcome.js" type="module"></script>{% endblock %}
 {% block tools %}
-<a class="quiet" href="{{ SOURCE }}">Source code</a>
+<a class="quiet jump" href="#proof">Proof</a>
+<a class="quiet jump" href="#customers">Many customers</a>
+<a class="quiet jump" href="#how">How it works</a>
 {% if public %}<a class="quiet" href="/live">Live board</a>{% endif %}
+<a class="quiet jump" href="{{ SOURCE }}">Source code</a>
 {% endblock %}
 {% block main %}
-<section class="stage hero">
-  <h1><span>Crash a worker.</span> <span>Nothing gets lost.</span></h1>
-  <div class="pitch">
-    <p>relayq delivers webhooks with PostgreSQL and nothing else. When a worker dies in the middle of its jobs, the others finish them.</p>
+<section class="hero">
+  <div>
+    <h1><span>Crash a worker.</span> <span>Nothing gets lost.</span></h1>
+    <p class="pitch">relayq delivers your webhooks with PostgreSQL and nothing else. When a worker dies in the middle of its jobs, the others finish them.</p>
     <div class="actions">
       <button class="primary" id="crash" type="button">Crash a worker</button>
       <a class="button" href="#run">Run it yourself</a>
     </div>
+    <p class="sim">A simulation in your browser. It follows relayq's rules, with a lease of 3 seconds.</p>
   </div>
-  <p id="handover" class="story" role="status"></p>
-  <div id="track" class="lanes"></div>
+  <div class="room" id="room">
+    <div class="box store"><p class="cap">PostgreSQL</p><div class="leds" data-leds="store"></div></div>
+    {% for n in [1, 2, 3] %}
+    <div class="box at" data-worker="{{ n }}"><div class="cap">Worker {{ n }}</div><div class="leds" data-leds="w{{ n }}"></div></div>
+    <div class="box to"><p class="cap">{{ ["Acme", "Globex", "Initech"][n - 1] }}</p><div class="leds" data-leds="r{{ n }}"></div></div>
+    {% endfor %}
+    <canvas id="field" aria-hidden="true"></canvas>
+  </div>
+</section>
+<section class="under" aria-label="What is happening">
+  <div class="panel said"><span class="mono" aria-hidden="true">relayq</span><p id="handover" role="status"></p></div>
   <dl class="counts">
     <div><dt>Sent</dt><dd data-count="sent">0</dd></div>
     <div><dt>On their way</dt><dd data-count="open">0</dd></div>
     <div><dt>Delivered</dt><dd data-count="delivered">0</dd></div>
     <div><dt>Arrived twice</dt><dd data-count="twice">0</dd></div>
-    <div class="lost"><dt>Lost</dt><dd data-count="lost">0</dd></div>
+    <div><dt>Lost</dt><dd data-count="lost">0</dd></div>
   </dl>
-  <p class="note">This is a simulation in your browser. It follows relayq's rules with a lease of 3 seconds, and it draws with the code of the real dashboard.</p>
 </section>
 
-<section class="wide proof-of" aria-labelledby="proof">
+<section class="wide" aria-labelledby="same">
+  <h2 id="same">See exactly who holds what</h2>
+  <p class="lead">These are the same three workers over the last seconds, drawn by the real dashboard. The thin line after “now” is the time a worker has left to report back. When it runs out, somebody else takes over.</p>
+  <div class="panel">
+    <div class="bar-top">
+      <h3 class="mono">workers</h3>
+      <ul class="legend">
+        <li><span class="result running"></span>Running</li>
+        <li><span class="result succeeded"></span>Delivered</li>
+        <li><span class="result failed"></span>Refused, will retry</li>
+        <li><span class="result lease_expired"></span>Worker lost</li>
+      </ul>
+    </div>
+    <div id="track" class="lanes"></div>
+  </div>
+</section>
+
+<section class="wide" aria-labelledby="proof">
   <h2 id="proof">The real one had a harder day</h2>
-  <p class="lead">A test sent 18,000 events through relayq. Meanwhile it killed 165 workers, froze 30 and crashed the database 6 times. Every single event arrived.</p>
-  <canvas id="dots" data-all="18000" data-twice="3029" role="img" aria-label="18,000 dots, one for each event. 14,971 arrived once, 3,029 arrived more than once and none were lost."></canvas>
+  <p class="lead">A test sent 18,000 events through relayq. Meanwhile it killed 154 workers, froze 30 and crashed the database 6 times. Every single event arrived, and only where it belonged.</p>
+  <div class="panel">
+  <div class="dots"><canvas id="dots" data-all="18000" data-twice="2360" role="img" aria-label="18,000 dots, one for each event. 15,640 arrived once, 2,360 arrived more than once and none were lost."></canvas></div>
   <ul class="legend">
-    <li><span class="swatch once"></span>14,971 arrived once</li>
-    <li><span class="swatch twice"></span>3,029 arrived more than once</li>
+    <li><span class="swatch once"></span>15,640 arrived once</li>
+    <li><span class="swatch twice"></span>2,360 arrived more than once</li>
     <li><span class="swatch none"></span>0 lost</li>
   </ul>
+  </div>
   <p class="aside">Why more than once? A worker can die after the receiver got the webhook, but before anybody wrote that down. Then relayq sends it again with the same id, so the receiver can ignore it. <a href="{{ SOURCE }}/blob/main/docs/chaos.md">How the test works</a></p>
+</section>
+
+<section class="wide" aria-labelledby="customers">
+  <h2 id="customers">One relayq for all your customers</h2>
+  <p class="lead">Each has receivers, events and a key of their own, and signs in to a dashboard that shows only what is theirs.</p>
+  <ul class="bento">
+    <li class="panel">
+      <div><h3>Nobody sees anybody else</h3><p>An event only ever goes to receivers of its own customer. For everybody else it does not exist.</p></div>
+      <ul class="piece">
+        <li><code>GET /v1/events/evt_4c1f…</code></li>
+        <li><span>With Acme's key</span><span class="result succeeded">200, the event</span></li>
+        <li><span>With Globex's key</span><span class="result failed">404, no such event</span></li>
+      </ul>
+    </li>
+    <li class="panel">
+      <div><h3>One slow receiver holds up nobody</h3><p>A receiver gets a limited share of the workers. If it hangs, its own deliveries wait and the others go on.</p></div>
+      <ul class="piece">
+        <li><span>acme.example</span><span class="result succeeded">Delivered</span></li>
+        <li><span>globex.example</span><span class="result running">Slow, its other events wait</span></li>
+        <li><span>initech.example</span><span class="result succeeded">Delivered</span></li>
+      </ul>
+    </li>
+    <li class="panel">
+      <div><h3>Only the events they want</h3><p>A receiver can name single types or whole groups of them.</p></div>
+      <ul class="piece"><li><code>order.*</code></li><li><code>order.shipped</code><span class="result succeeded">Sent</span></li><li><code>user.signed_up</code><span class="no">Not sent</span></li></ul>
+    </li>
+    <li class="panel">
+      <div><h3>Pause, fix, resume</h3><p>While a receiver is paused, new events wait for it. Nothing is dropped.</p></div>
+      <ul class="piece"><li><span class="result paused">Paused</span><span class="no">events wait</span></li><li><span class="result running">Resumed</span><span class="no">catching up</span></li><li><span class="result succeeded">Delivered</span><span class="no">all of them</span></li></ul>
+    </li>
+    <li class="panel">
+      <div><h3>Hear about it first</h3><p>When deliveries give up, relayq sends a signed report. One click tries them all again.</p></div>
+      <ul class="piece"><li><code>relayq.deliveries_failed</code></li><li><span>To you and the customer</span></li><li><span>At most once an hour per receiver</span></li></ul>
+    </li>
+  </ul>
 </section>
 
 <section class="wide" aria-labelledby="how">
   <h2 id="how">Three rules, and the SQL behind them</h2>
-  <ol class="rules">
+  <ol class="rules panel" id="rules">
     {% for name, title, text in [
       ("save", "Save first, answer later", "The event and its jobs are stored in one transaction before your app gets an answer. If your app is not sure and sends it again, it is still one event."),
       ("lease", "Borrow a job, never own it", "A worker claims a job for 30 seconds and keeps renewing that lease. If the worker dies, the lease runs out and another one takes over."),
@@ -59,23 +125,23 @@
   </ol>
 </section>
 
-<section class="stage run" aria-labelledby="run">
+<section class="run" aria-labelledby="run">
   <div>
     <h2 id="run">Now crash a real one</h2>
-    <p>You need Docker and <a href="https://docs.astral.sh/uv/">uv</a>. The last command prints an address, a key and how to kill each worker.</p>
+    <p>You need Docker and <a href="https://docs.astral.sh/uv/">uv</a>. The last command prints an address, a key and how to kill each worker. It plays three customers, each with a receiver of their own.</p>
     <p>relayq is new, and nobody runs it in production yet.</p>
   </div>
-  <div class="commands">
+  <div class="commands panel">
+    <div class="bar-top"><h3 class="mono">terminal</h3><button id="copy" type="button" hidden>Copy</button></div>
     <pre tabindex="0"><code id="commands">git clone {{ SOURCE }}
 cd relayq
 docker compose up -d --wait
 uv run python -m chaos.demo</code></pre>
-    <button id="copy" type="button" hidden>Copy</button>
   </div>
 </section>
 
-<footer class="stage foot">
+<footer class="foot">
   <p><a href="{{ SOURCE }}">Source code</a></p>
-  <p>The colors are combination 338 of Sanzo Wada's <cite>A Dictionary of Color Combinations</cite>.</p>
+  <p>Webhooks that survive crashes, on PostgreSQL.</p>
 </footer>
 {% endblock %}

@@ -12,7 +12,7 @@ A falsy result means "this job is no longer yours": stop working on it, and do
 not retry the write.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -36,6 +36,7 @@ class Job:
     attempt: int
     max_attempts: int
     fence: int
+    lane: str
 
 
 async def enqueue(
@@ -46,8 +47,12 @@ async def enqueue(
     run_at: datetime | None = None,
     max_attempts: int = 8,
     dedupe_key: str | None = None,
+    lane: str = "",
 ) -> int | None:
-    """Add a job and return its id, or None if `dedupe_key` was already used."""
+    """Add a job and return its id, or None if `dedupe_key` was already used.
+
+    Jobs in one `lane` share a limit, see claim(), and can be paused together.
+    """
     cur = await conn.execute(
         _SQL["enqueue"],
         {
@@ -56,6 +61,7 @@ async def enqueue(
             "run_at": run_at,
             "max_attempts": max_attempts,
             "dedupe_key": dedupe_key,
+            "lane": lane,
         },
     )
     row = await cur.fetchone()
@@ -63,12 +69,44 @@ async def enqueue(
 
 
 async def claim(
-    conn: AsyncConnection, *, worker: str, limit: int, lease_seconds: float
+    conn: AsyncConnection,
+    *,
+    worker: str,
+    limit: int,
+    lease_seconds: float,
+    lane_limit: int | None = None,
+    busy: Mapping[str, int] | None = None,
+    quick: Sequence[str] = (),
+    unproven: int | None = None,
 ) -> list[Job]:
-    """Take up to `limit` due jobs. Their leases start running immediately."""
+    """Take up to `limit` due jobs. Their leases start running immediately.
+
+    No lane gets more than `lane_limit` jobs at once. `busy` says how many of them it has
+    already. Together, the lanes that are not in `quick` get at most `unproven` new jobs.
+    Without these arguments, and for jobs without a lane, only `limit` counts.
+    """
+    busy = busy or {}
     async with conn.cursor(row_factory=class_row(Job)) as cur:
-        await cur.execute(_SQL["claim"], {"worker": worker, "limit": limit, "lease": lease_seconds})
+        await cur.execute(
+            _SQL["claim"],
+            {
+                "worker": worker,
+                "limit": limit,
+                "lease": lease_seconds,
+                "lane_limit": limit if lane_limit is None else lane_limit,
+                "busy": list(busy),
+                "busy_jobs": list(busy.values()),
+                "quick": list(quick),
+                "unproven": limit if unproven is None else unproven,
+            },
+        )
         return await cur.fetchall()
+
+
+async def quick_lanes(conn: AsyncConnection, *, seconds: float, attempts: int) -> list[str]:
+    """Lanes whose latest job took at most `seconds`, judged by the last `attempts`."""
+    cur = await conn.execute(_SQL["quick_lanes"], {"seconds": seconds, "attempts": attempts})
+    return [lane for (lane,) in await cur.fetchall()]
 
 
 async def heartbeat(
@@ -145,3 +183,29 @@ async def cancel(conn: AsyncConnection, job_id: int) -> bool:
     """Cancel a job that has not started. False if it is running or finished."""
     cur = await conn.execute(_SQL["cancel"], {"id": job_id})
     return await cur.fetchone() is not None
+
+
+async def pause(conn: AsyncConnection, lane: str) -> None:
+    """Stop handing out the jobs of a lane. They wait, and running ones finish."""
+    await conn.execute(_SQL["pause"], {"lane": lane})
+
+
+async def resume(conn: AsyncConnection, lane: str) -> None:
+    await conn.execute(_SQL["resume"], {"lane": lane})
+
+
+async def replay_lane(conn: AsyncConnection, lane: str) -> int:
+    """Give every dead job of a lane a fresh set of attempts. Returns how many."""
+    return (await conn.execute(_SQL["replay_lane"], {"lane": lane})).rowcount
+
+
+async def cancel_lane(conn: AsyncConnection, lane: str) -> int:
+    """Cancel every waiting job of a lane. Returns how many."""
+    return (await conn.execute(_SQL["cancel_lane"], {"lane": lane})).rowcount
+
+
+def without_worker(error: str | None) -> str | None:
+    """An error as it may be shown to outsiders: `reap` writes the name of our server into it."""
+    if error is not None and error.startswith("lease expired on "):
+        return "the worker was lost"
+    return error

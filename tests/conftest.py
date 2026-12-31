@@ -43,7 +43,10 @@ def migrated_database():
 def dsn(migrated_database):
     """The shared test database, emptied before each test."""
     with psycopg.connect(migrated_database, autocommit=True) as conn:
-        conn.execute("TRUNCATE jobs, job_attempts, endpoints, events RESTART IDENTITY")
+        conn.execute(
+            "TRUNCATE jobs, job_attempts, endpoints, events, paused_lanes RESTART IDENTITY"
+        )
+        conn.execute("DELETE FROM customers WHERE id <> 'default'")
     return migrated_database
 
 

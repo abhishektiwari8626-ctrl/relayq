@@ -17,12 +17,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import psutil
 from psycopg import AsyncConnection, OperationalError
 
-from chaos.invariants import check
+from chaos.invariants import Pause, check
 from chaos.postgres import CrashablePostgres
 from chaos.receiver import Receiver
 from relayq.cli import migrate
@@ -32,15 +35,28 @@ from relayq.webhooks import store
 WORKERS = 6
 LEASE_SECONDS = 1.5
 CONCURRENCY = 40
+# Each customer has two receivers, and each of those wants every second event.
+CUSTOMERS, TYPES = ("acme", "globex", "initech"), ("chaos.even", "chaos.odd")
 SENDERS = 8  # connections that create events
 ALWAYS_FAIL, KILL_WORKER = 20, 3
 # Kills and lost leases use up attempts as well, so normal jobs get many.
 NORMAL_ATTEMPTS, HARMFUL_ATTEMPTS = 25, 5
-KILLS_PER_SECOND, FREEZES_PER_SECOND, CRASHES = 40 / 14, 10 / 14, 2
+KILLS_PER_SECOND, FREEZES_PER_SECOND, PAUSES_PER_SECOND = 40 / 14, 10 / 14, 10 / 14
+CRASHES = 2
 DRAIN_TIMEOUT = 240
 
 ROOT = Path(__file__).parent.parent
 WINDOWS = sys.platform == "win32"
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    """One customer's receiver for one type of event."""
+
+    customer: str
+    type: str
+    receiver: Receiver
+    endpoint_id: int
 
 
 class WorkerProcess:
@@ -171,13 +187,62 @@ def plan(rng: random.Random, seconds: float) -> list[tuple[float, str]]:
     ]
     # One crash in each half, so that the server is up again before the next one.
     crashes = [(seconds * (n + rng.uniform(0.2, 0.6)) / CRASHES, "crash") for n in range(CRASHES)]
-    return sorted(kills + freezes + crashes)
+    pauses = [
+        (rng.uniform(0, seconds), "pause")
+        for _ in range(max(1, round(seconds * PAUSES_PER_SECOND)))
+    ]
+    return sorted(kills + freezes + pauses + crashes)
+
+
+async def insist[T](dsn: str, work: Callable[[AsyncConnection], Awaitable[T]]) -> T:
+    """Do it on a connection of its own, again and again until the database is there."""
+    while True:
+        try:
+            async with await AsyncConnection.connect(
+                dsn, autocommit=True, connect_timeout=2
+            ) as conn:
+                return await work(conn)
+        except OperationalError:
+            await asyncio.sleep(0.1)
+
+
+async def pause_one(dsn: str, target: Target, seconds: float) -> Pause:
+    """Pause a receiver for a while. Returns when it was certainly paused."""
+
+    async def switch(status: str) -> None:
+        id, customer = target.endpoint_id, target.customer
+        await insist(dsn, lambda conn: store.change_endpoint(conn, id, customer, status=status))
+
+    async def now(conn: AsyncConnection) -> datetime:
+        [now] = await (await conn.execute("SELECT clock_timestamp()")).fetchone()
+        return now
+
+    await switch("paused")
+    begin = await insist(dsn, now)
+    await asyncio.sleep(seconds)
+    end = await insist(dsn, now)  # before, because a crash can hide that resuming worked
+    await switch("active")
+    return Pause(target.endpoint_id, begin, end)
 
 
 async def cause_trouble(
-    faults: list[tuple[float, str]], rng: random.Random, fleet: Fleet, db: CrashablePostgres
-) -> int:
-    """Carry out the plan. Returns how many frozen workers woke up as zombies."""
+    faults: list[tuple[float, str]],
+    rng: random.Random,
+    fleet: Fleet,
+    db: CrashablePostgres,
+    targets: list[Target],
+) -> tuple[int, list[Pause]]:
+    """Carry out the plan. Returns how many workers woke up as zombies, and the pauses."""
+    free = list(targets)  # receivers that are not paused
+
+    async def pause() -> Pause:
+        while not free:  # noqa: ASYNC110
+            await asyncio.sleep(0.1)
+        target = free.pop(rng.randrange(len(free)))
+        try:
+            return await pause_one(db.dsn, target, rng.uniform(0.5, 3))
+        finally:
+            free.append(target)
 
     async def crash() -> None:
         down = rng.uniform(0.2, 1.5)
@@ -186,7 +251,7 @@ async def cause_trouble(
         await asyncio.to_thread(db.start)
 
     begin = time.monotonic()
-    freezes, crashes = [], []
+    freezes, crashes, pauses = [], [], []
     async with asyncio.TaskGroup() as running:
         for at, fault in faults:
             await asyncio.sleep(max(0, begin + at - time.monotonic()))
@@ -195,34 +260,47 @@ async def cause_trouble(
             elif fault == "freeze":
                 length = LEASE_SECONDS * rng.uniform(1.3, 4)
                 freezes.append(running.create_task(fleet.freeze_one(length)))
+            elif fault == "pause":
+                pauses.append(running.create_task(pause()))
             else:
                 if crashes:
                     await crashes[-1]
                 crashes.append(running.create_task(crash()))
-    return sum(freeze.result() for freeze in freezes)
+    return sum(f.result() for f in freezes), [p.result() for p in pauses]
 
 
-async def send(conn: AsyncConnection, jobs: list[tuple[str, str]]) -> set[str]:
-    """Create all of them in one transaction. Returns the ids of the events."""
-    events = set()
+async def send(
+    conn: AsyncConnection, jobs: list[tuple[str, int]], targets: list[Target]
+) -> dict[str, int]:
+    """Create all of them in one transaction. Returns who has to get each event."""
+    events = {}
     async with conn.transaction():
-        for kind, name in jobs:
+        for kind, n in jobs:
             if kind == "event":
+                # The customers use the same idempotency keys, which must not matter.
+                n, number = divmod(n, len(targets))
+                target = targets[number]
                 event = await store.create_event(
                     conn,
-                    type="chaos.test",
-                    payload=b'{"type":"chaos.test","name":"%b"}' % name.encode(),
-                    idempotency_key=name,
+                    type=target.type,
+                    payload=b'{"type":"%b","number":%d}' % (target.type.encode(), n),
+                    customer=target.customer,
+                    idempotency_key=f"{target.type}-{n}",
                     max_attempts=NORMAL_ATTEMPTS,
                 )
-                events.add(event.id)
+                events[event.id] = target.endpoint_id
             else:
-                await queue.enqueue(conn, kind, max_attempts=HARMFUL_ATTEMPTS, dedupe_key=name)
+                key = f"{kind}-{n}"
+                await queue.enqueue(conn, kind, max_attempts=HARMFUL_ATTEMPTS, dedupe_key=key)
     return events
 
 
 async def send_through_crashes(
-    dsn: str, jobs: list[tuple[str, str]], seconds: float, events: set[str]
+    dsn: str,
+    jobs: list[tuple[str, int]],
+    targets: list[Target],
+    seconds: float,
+    events: dict[str, int],
 ) -> None:
     """Send in small transactions, spread over the given time, while the database crashes.
 
@@ -243,7 +321,7 @@ async def send_through_crashes(
                         conn = await AsyncConnection.connect(
                             dsn, autocommit=True, connect_timeout=2
                         )
-                    events.update(await send(conn, batches[n]))
+                    events.update(await send(conn, batches[n], targets))
                     break
                 except OperationalError:
                     await asyncio.sleep(0.1)
@@ -284,15 +362,25 @@ async def open_jobs(conn: AsyncConnection) -> int:
 
 async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> bool:
     rng = random.Random(args.seed)
-    jobs = [("event", f"event_{n}") for n in range(args.jobs)]
-    jobs += [("always_fails", f"fails_{n}") for n in range(ALWAYS_FAIL)]
-    jobs += [("kills_worker", f"kills_{n}") for n in range(KILL_WORKER)]
+    jobs = [("event", n) for n in range(args.jobs)]
+    jobs += [("always_fails", n) for n in range(ALWAYS_FAIL)]
+    jobs += [("kills_worker", n) for n in range(KILL_WORKER)]
     rng.shuffle(jobs)
     faults = plan(rng, args.seconds)
 
-    async with Receiver(
-        random.Random(rng.random()), failure_rate=0.05, delay=request_time
-    ) as receiver:
+    async with contextlib.AsyncExitStack() as stack:
+        targets = []
+        async with await AsyncConnection.connect(db.dsn, autocommit=True) as conn:
+            for customer in CUSTOMERS:
+                await store.create_customer(conn, customer, customer.title())
+                for type in TYPES:
+                    receiver = await stack.enter_async_context(
+                        Receiver(random.Random(rng.random()), failure_rate=0.05, delay=request_time)
+                    )
+                    endpoint = await store.create_endpoint(
+                        conn, receiver.url, customer=customer, event_types=[type]
+                    )
+                    targets.append(Target(customer, type, receiver, endpoint.id))
         env = os.environ | {
             "DATABASE_URL": db.dsn,
             "LEASE_SECONDS": str(LEASE_SECONDS),
@@ -303,8 +391,7 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
         # anybody else has taken over its job.
         first = len(jobs) // 20
         async with await AsyncConnection.connect(db.dsn, autocommit=True) as conn:
-            await store.create_endpoint(conn, receiver.url)
-            events = await send(conn, jobs[:first])
+            events = await send(conn, jobs[:first], targets)
 
         fleet = Fleet(env, logs)
         supervisor = asyncio.create_task(fleet.supervise())
@@ -312,9 +399,10 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
             begin = time.monotonic()
             async with asyncio.TaskGroup() as group:
                 group.create_task(
-                    send_through_crashes(db.dsn, jobs[first:], args.seconds * 0.9, events)
+                    send_through_crashes(db.dsn, jobs[first:], targets, args.seconds * 0.9, events)
                 )
-                trouble = group.create_task(cause_trouble(faults, rng, fleet, db))
+                trouble = group.create_task(cause_trouble(faults, rng, fleet, db, targets))
+            zombies, pauses = trouble.result()
             async with await AsyncConnection.connect(db.dsn, autocommit=True) as conn:
                 left = await open_jobs(conn)
                 print(f"faults over after {time.monotonic() - begin:.0f} s, {left} jobs still open")
@@ -325,7 +413,8 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
                 results = await check(
                     conn,
                     events=events,
-                    received=receiver.received,
+                    received={t.endpoint_id: t.receiver.received for t in targets},
+                    pauses=pauses,
                     accepted=accepted_completions(logs),
                     harmful_jobs=ALWAYS_FAIL + KILL_WORKER,
                 )
@@ -338,8 +427,7 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
             fleet.kill_all()
 
     count = {name: sum(f == name for _, f in faults) for name in ("kill", "freeze", "crash")}
-    zombies = trouble.result()
-    repeated = sum(times > 1 for times in receiver.received.values())
+    repeated = sum(times > 1 for t in targets for times in t.receiver.received.values())
     print(f"""
 | What was done | Count |
 |---|---|
@@ -349,8 +437,9 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
 | Workers frozen longer than their lease | {count["freeze"]} |
 | ...that woke up holding lost jobs | {zombies} |
 | Database crashes | {count["crash"]} |
+| Receivers paused for a while | {len(pauses)} |
 | Attempts cut off (lease expired) | {expired} |
-| Requests refused by the receiver | {receiver.refused} |
+| Requests refused by the receiver | {sum(t.receiver.refused for t in targets)} |
 
 | Invariant | Must be | Found | |
 |---|---|---|---|""")
@@ -370,8 +459,10 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
     # A run in which the faults hit nothing would pass and prove nothing.
     if left == 0:
         problems.append("the queue was empty before the faults ended, use more --jobs")
-    if zombies == 0 or expired == 0:
+    if expired == 0:
         problems.append("no job was hit by a fault, so this run proves nothing")
+    if zombies == 0:
+        problems.append("no frozen worker woke up holding a lost job, so run it again")
     for problem in problems:
         print(f"FAILED: {problem}")
     if not problems:

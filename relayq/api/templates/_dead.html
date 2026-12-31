@@ -4,14 +4,14 @@
   <li>
     <div>
       <p class="what">{% if j.event_id %}<a href="/events/{{ j.event_id }}">{{ j.type }}</a>{% else %}{{ j.type }}{% endif %} <span class="when">{{ j.finished_at | ago }}</span></p>
-      <p class="url" title="{{ j.url or '' }}">{{ (j.url or "") | replace("https://", "") | replace("http://", "") }}</p>
+      {% if not r %}<p class="url" title="{{ j.url or '' }}">{{ (j.url or "") | replace("https://", "") | replace("http://", "") }}</p>{% endif %}
       <p class="why">{{ (j.last_error or "No reason recorded") | truncate(120) }}</p>
     </div>
-    {% if signed_in %}<form method="post" action="/jobs/{{ j.job_id }}/replay"><button id="replay-{{ j.job_id }}">Replay<span class="hidden"> {{ j.type }}, job {{ j.job_id }}</span></button></form>{% endif %}
+    {% if signed_in and not j.deleted %}<form method="post" action="/jobs/{{ j.job_id }}/replay"><button id="replay-{{ j.job_id }}">Replay<span class="hidden"> {{ j.type }}, job {{ j.job_id }}</span></button></form>{% endif %}
   </li>
   {% endfor %}
 </ul>
-{% if counts.dead > dead | length %}<p class="empty">The newest {{ dead | length }} of {{ "{:,}".format(counts.dead) }}. The API lists all of them.</p>{% endif %}
+{% if counts.dead > dead | length %}<p class="empty">The newest {{ dead | length }} of {{ "{:,}".format(counts.dead) }}. {% if not r %}The page of a receiver can replay all of its own.{% endif %}</p>{% endif %}
 {% else %}
 <p class="empty">No delivery has given up. If one uses all its attempts, you can replay it here.</p>
 {% endif %}

@@ -21,7 +21,7 @@ TARGET = Path(__file__).parents[1] / "docs" / "killed-worker.gif"
 SIZE = {"width": 1100, "height": 540}
 FILL = 45  # seconds until the track looks like a normal day
 CAPTION = """
-<body style="margin:0;background:#07302c;color:#fff;font:600 21px/52px Archivo,sans-serif">
+<body style="margin:0;background:#171b26;color:#f2f5fb;font:600 21px/52px Archivo,sans-serif">
 <style>@font-face{font-family:Archivo;src:url(%s/static/archivo.woff2)}</style>
 <div style="padding:0 44px">%s</div>"""
 
@@ -66,7 +66,7 @@ def read_start(demo: subprocess.Popen) -> tuple[str, str, list[int]]:
 def record(url: str, key: str, workers: list[int]) -> tuple[list[Image.Image], list[int]]:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(viewport=SIZE, color_scheme="light")
+        page = browser.new_page(viewport=SIZE)
         page.goto(url + "/login")
         page.fill("#key", key)
         page.click("button.primary")

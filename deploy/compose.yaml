@@ -19,6 +19,7 @@ x-worker: &worker
   command: [worker]
   environment:
     DATABASE_URL: ${DATABASE_URL:?}
+    RETENTION_DAYS: ${RETENTION_DAYS:-30}  # older events are deleted
   # SHUTDOWN_GRACE is 20 seconds. Docker's own limit of 10 would kill workers that are
   # still finishing their jobs.
   stop_grace_period: 30s

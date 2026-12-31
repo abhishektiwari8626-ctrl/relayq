@@ -1,10 +1,20 @@
+{% set form = form or {} %}
 <form class="add" method="post" action="/endpoints">
   <label for="url">Address of a new receiver</label>
-  <div>
-    <input id="url" name="url" type="url" inputmode="url" required placeholder="https://example.com/webhooks"
-           autocomplete="off" spellcheck="false" value="{{ url or '' }}" aria-describedby="url-help"{% if problem %} aria-invalid="true" autofocus{% endif %}>
-    <button>Add receiver</button>
-  </div>
-  {% if problem %}<p id="url-help" class="problem" role="alert">This address cannot be used: {{ problem }}.</p>
-  {% else %}<p id="url-help">From then on, relayq sends every event there.</p>{% endif %}
+  <input id="url" name="url" type="url" inputmode="url" required placeholder="https://example.com/webhooks"
+         autocomplete="off" spellcheck="false" value="{{ form.url or '' }}" aria-describedby="add-help"{% if problem and not bad_types %} aria-invalid="true" autofocus{% endif %}>
+  <label for="event_types">Only these events</label>
+  <input id="event_types" name="event_types" placeholder="All events" autocomplete="off" spellcheck="false"
+         value="{{ form.event_types or '' }}" aria-describedby="types-help{{ " add-help" if bad_types }}"{% if bad_types %} aria-invalid="true" autofocus{% endif %}>
+  <p id="types-help">For example <code>order.paid, invoice.*</code></p>
+  {% if operator and scope %}<input type="hidden" name="customer" value="{{ scope }}">
+  {% elif operator and customers | length > 1 %}
+  <label for="customer">Customer</label>
+  <select id="customer" name="customer">
+    {% for c in customers %}<option value="{{ c.id }}"{% if c.id == (form.customer or DEFAULT) %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <button>Add receiver</button>
+  {% if problem %}<p id="add-help" class="problem" role="alert">This receiver cannot be added: {{ problem }}.</p>
+  {% else %}<p id="add-help">From then on, relayq sends these events there.</p>{% endif %}
 </form>

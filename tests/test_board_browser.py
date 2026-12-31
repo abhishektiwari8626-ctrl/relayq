@@ -6,6 +6,7 @@ import os
 import re
 import socket
 
+import httpx
 import pytest
 from playwright.sync_api import Error, expect, sync_playwright
 from support import HttpServer, answer, eventually
@@ -98,6 +99,50 @@ async def test_a_newcomer_can_test_it_without_a_terminal(dashboard, start_proces
     async with HttpServer(answer(500), answer(200)) as receiver:
         await asyncio.to_thread(try_it, url, receiver.url)
         assert len(receiver.requests) == 2
+
+
+def first_day(url, receiver):
+    """A customer from the first key to the first event, with a pause in between."""
+    with signed_in(url) as page:
+        page.get_by_role("link", name="Customers").click()
+        page.get_by_label("Name").fill("Acme Inc.")
+        page.get_by_label("Short id").fill("acme")
+        page.get_by_role("button", name="Add customer").click()
+        key = page.get_by_text(re.compile("^rk_")).text_content()
+        page.get_by_role("button", name="Sign out").click()
+
+        page.get_by_role("link", name="Sign in").click()
+        page.get_by_label("API key").fill(key)
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.get_by_role("link", name="Customers")).to_have_count(0)
+        page.get_by_role("link", name="Add a receiver").click()
+        page.get_by_label("Address of a new receiver").fill(receiver)
+        page.get_by_label("Only these events").fill("order.*")
+        page.get_by_role("button", name="Add receiver").click()
+        page.get_by_role("link", name="Board").click()
+        page.get_by_role("link", name=receiver.removeprefix("http://")).click()
+        page.get_by_role("button", name="Pause").click()
+        expect(page.get_by_text("Paused. New deliveries wait here")).to_be_visible()
+
+        # The application of whoever runs relayq, which has another key.
+        headers = {"authorization": f"Bearer {KEY}", "relayq-customer": "acme"}
+        for type in ("user.signed_up", "order.paid"):
+            sent = httpx.post(f"{url}/v1/events", json={"type": type}, headers=headers)
+            assert sent.status_code == 202
+        page.get_by_role("link", name="Board").click()
+        expect(page.get_by_text("Paused, 1 waiting")).to_be_visible()  # without reloading
+        page.get_by_role("link", name=receiver.removeprefix("http://")).click()
+        page.get_by_role("button", name="Resume").click()
+        page.get_by_role("link", name="Board").click()
+        expect(page.get_by_role("heading", level=1)).to_have_text("Every event has been delivered")
+
+
+async def test_a_customer_adds_and_pauses_a_receiver(dashboard, start_process):
+    url, env = dashboard
+    start_process("-m", "relayq.cli", "worker", env=env)
+    async with HttpServer(answer(200)) as receiver:
+        await asyncio.to_thread(first_day, url, receiver.url)
+        assert [b"order.paid" in request.body for request in receiver.requests] == [True]
 
 
 def replay(url):

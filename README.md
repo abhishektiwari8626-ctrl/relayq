@@ -11,32 +11,37 @@ Your application sends one event. relayq stores it, signs it, and delivers it to
 address that wants it, for hours if it has to. It needs PostgreSQL and nothing else: no
 Redis, no Kafka, no queue library.
 
+One relayq can serve many customers. Each has receivers, events and a key of their own and
+sees nothing of the others. They choose which events a receiver gets, pause it, and replay
+what it missed, in the dashboard or with the [API](docs/usage.md#api).
+
 There is no live demo yet. [Deploying it](deploy/README.md) takes four steps and about $25 a
 month.
 
 ## Does it really not lose anything?
 
-A test tries to prove the opposite. Six workers deliver signed webhooks to a slow receiver
-that refuses 5% of requests. Meanwhile, workers are killed (`SIGKILL`), others are frozen
-until they have lost their jobs and then woken up (`SIGSTOP`), and PostgreSQL itself is
-crashed twice. Then the database, the receiver's list and the workers' own logs have to
-agree.
+A test tries to prove the opposite. Six workers deliver signed webhooks for three customers
+to slow receivers that refuse 5% of requests. Meanwhile, workers are killed (`SIGKILL`),
+others are frozen until they have lost their jobs and then woken up (`SIGSTOP`), receivers
+are paused, and PostgreSQL itself is crashed twice. Then the database, the receivers' lists
+and the workers' own logs have to agree.
 
 | Three runs together | |
 |---|---|
 | Events sent | 18,000 |
-| Workers killed | 165 |
+| Workers killed | 154 |
 | Workers frozen for longer than their lease | 30 |
-| ...that woke up holding jobs they had lost | 23 |
+| ...that woke up holding jobs they had lost | 20 |
 | Database crashes | 6 |
-| Attempts cut off in the middle | 4,229 |
+| Attempts cut off in the middle | 3,728 |
 | **Events lost** | **0** |
+| **Events that reached somebody else's receiver** | **0** |
 | **Results accepted from a worker that had lost the job** | **0** |
-| Webhooks received more than once | 3,029 |
+| Webhooks received more than once | 2,360 |
 
 The last line is the price, and it is on purpose: see the promises below. A test that cannot
-fail proves nothing, so the protections were also removed, and then it does fail. [The
-full results and how to repeat them](docs/chaos.md).
+fail proves nothing, so the protections were also removed, one after the other. [The full
+results, including what this test does not notice](docs/chaos.md).
 
 ## How it works
 
@@ -60,7 +65,7 @@ flowchart TB
    believes that the job is still its own. Its result carries the old number, so the
    database refuses it.
 
-The queue is about 80 lines of SQL in [one file](relayq/queue/queries.sql).
+The queue is about 130 lines of SQL in [one file](relayq/queue/queries.sql).
 
 ## Try it
 
@@ -73,9 +78,9 @@ docker compose up -d --wait
 uv run python -m chaos.demo
 ```
 
-This prints the address of the dashboard, a key to sign in with, and the command that kills
-each worker. Press "Send a test" to follow one event until it arrives, then kill a worker and
-watch the others finish its jobs.
+This plays three customers and prints the address of the dashboard, a key to sign in with,
+and the command that kills each worker. Press "Send a test" to follow one event until it
+arrives, then kill a worker and watch the others finish its jobs.
 
 [Using it](docs/usage.md) explains the API, what receivers get, the settings and the metrics.
 [examples/](examples) has a receiver to copy and a guide for sending notifications to Discord.
@@ -110,11 +115,17 @@ queue only gets slower, until it cannot keep up.
 
 | 800 jobs per second for one minute, 4 consumers | Median claim, first 10 s | Median claim, last 10 s | Most dead rows | Jobs waiting at the end |
 |---|---|---|---|---|
-| Healthy | 0.3 ms | 0.3 ms | 6,430 | 1 |
-| One transaction left open | 0.8 ms | 5.9 ms | 90,549 | 2,686 |
-| Left open, 10 s timeout | 0.5 ms | 0.3 ms | 13,622 | 1 |
-| Left open on a replica | 0.3 ms | 0.3 ms | 6,434 | 4 |
-| On a replica with feedback | 0.8 ms | 6.0 ms | 89,760 | 2,828 |
+| Healthy | 0.7 ms | 0.5 ms | 6,450 | 3 |
+| One transaction left open | 1.4 ms | 13.4 ms | 57,993 | 18,944 |
+| Left open, 10 s timeout | 1.0 ms | 0.8 ms | 13,207 | 2 |
+| Left open on a replica | 0.6 ms | 0.6 ms | 6,455 | 1 |
+| On a replica with feedback | 1.7 ms | 11.6 ms | 61,704 | 16,983 |
+
+Sharing the workers fairly between receivers has a price here. Before that, a claim took 0.3 ms
+instead of 0.5 when all was well, and 5.9 ms instead of 13.4 with the forgotten transaction.
+What it buys: with one receiver that never answers, 95% of the deliveries to a healthy one
+still arrived within 0.54 seconds. Without it, that was 12.6 seconds. (Two workers on one
+laptop, three events per second, one run each.)
 
 What protects this queue:
 
@@ -133,15 +144,16 @@ every minute, because the run is short. [All the numbers](experiments/bloat.csv)
 ## Known limits
 
 - Nobody uses it for real yet.
-- One slow receiver can keep all slots of a worker busy, up to 15 seconds for each attempt.
+- Several receivers that were quick and all begin to hang at the same moment can still fill a
+  worker, for up to 15 seconds.
 - If one job kills the worker process, the other jobs in that process lose their leases too,
   and each of them uses up one attempt.
 - Signing secrets are stored in plain form, because every delivery needs them. Whoever can
   read the database can forge webhooks.
-- There is one API key for everything, and no way yet to enable, disable or delete a
-  receiver. The dashboard lists them and can add one.
-- Events and finished jobs are never deleted, and the dashboard and `/metrics` count all of
-  them each time. That gets slow with millions of jobs.
+- A customer has one key. There are no user accounts, roles or limits on how much a customer
+  may send.
+- The dashboard and `/metrics` count all jobs each time, which gets slow with millions of
+  them. Events are deleted after 30 days, or sooner if you set `RETENTION_DAYS`.
 
 ## Credits
 

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% set form = form or {} %}
+{% block title %}Customers on relayq{% endblock %}
+{% block main %}
+<section class="title">
+  <p class="back"><a href="/live">Board</a></p>
+  <h1>Customers</h1>
+  <p class="advice">Each has receivers, events and a key of their own, and never sees anything of the others. Events without a customer belong to “Default”, which is you.</p>
+</section>
+<div class="page">
+  <ul class="rows people panel">
+    {% for c in customers %}
+    <li>
+      <div>
+        <p class="what"><a href="/live?customer={{ c.id }}">{{ c.name }}</a> <code>{{ c.id }}</code></p>
+        <p class="why">{{ c.endpoints }} receiver{{ "" if c.endpoints == 1 else "s" }}</p>
+      </div>
+      {% if c.id != DEFAULT %}
+      <details class="danger">
+        <summary>Change</summary>
+        <form method="post" action="/customers/{{ c.id }}/key"><p>A new key ends the old one at once.</p><button>Make a new key</button></form>
+        <form method="post" action="/customers/{{ c.id }}/delete"><p>Deletes the receivers and the key, and cancels what is waiting. This cannot be undone.</p><button class="final">Delete {{ c.name }}</button></form>
+      </details>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <section class="panel" aria-labelledby="add">
+  <div class="bar-top"><h2 id="add">Add a customer</h2></div>
+  <form class="add form" method="post" action="/customers#add">
+    <label for="name">Name</label>
+    <input id="name" name="name" required maxlength="200" placeholder="Acme Inc." autocomplete="off" value="{{ form.name or '' }}">
+    <label for="id">Short id</label>
+    <input id="id" name="id" required maxlength="63" pattern="[a-z0-9][a-z0-9_\-]*" placeholder="acme" autocomplete="off" spellcheck="false" value="{{ form.id or '' }}" aria-describedby="id-help"{% if problem %} aria-invalid="true" autofocus{% endif %}>
+    {% if problem %}<p id="id-help" class="problem" role="alert">{{ problem }}.</p>
+    {% else %}<p id="id-help">Your app uses it to say whose event it is. It cannot be changed later.</p>{% endif %}
+    <button class="primary">Add customer</button>
+  </form>
+  </section>
+</div>
+{% endblock %}

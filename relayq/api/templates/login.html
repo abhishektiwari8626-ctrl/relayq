@@ -1,17 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Sign in to relayq{% endblock %}
 {% block main %}
-<div class="stage gate">
-<form class="login" method="post" action="/login">
+<div class="gate">
+<form class="login panel" method="post" action="/login">
   <h1>Sign in</h1>
   <p>{{ ABOUT }}</p>
   <label for="key">API key</label>
   <input id="key" name="key" type="password" autocomplete="current-password" required autofocus
          aria-describedby="key-help"{% if wrong %} aria-invalid="true"{% endif %}>
   {% if wrong %}
-  <p id="key-help" class="problem" role="alert">That is not the API key this server was started with. Check the <code>API_KEY</code> variable.</p>
+  <p id="key-help" class="problem" role="alert">That is not the API key of this server or of one of its customers.</p>
   {% else %}
-  <p id="key-help">The value of <code>API_KEY</code> that this server was started with.</p>
+  <p id="key-help">The key you were given. If you run this server, it is the value of <code>API_KEY</code>.</p>
   {% endif %}
   <button class="primary">Sign in</button>
 </form>

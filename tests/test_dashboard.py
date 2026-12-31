@@ -85,7 +85,7 @@ async def test_sessions_cannot_be_forged_or_kept_for_ever(dsn, cookie):
     async with api(dsn, key=None) as client:
         session = {"cookie": f"relayq_session={cookie}"}
         assert (await client.get("/live", headers=session)).status_code == 303
-        assert 'id="handover" class="story"' in (await client.get("/", headers=session)).text
+        assert 'id="crash"' in (await client.get("/", headers=session)).text
 
 
 # --- The product page --------------------------------------------------------
@@ -116,8 +116,8 @@ async def test_the_product_page_shows_the_sql_that_really_runs(dsn):
     async with api(dsn, key=None) as client:
         text = (await client.get("/")).text
     for marked in (
-        "ON CONFLICT (idempotency_key) DO NOTHING",
-        "FOR UPDATE SKIP LOCKED",
+        "ON CONFLICT (customer_id, idempotency_key) DO NOTHING",
+        "lease_until &lt;= clock_timestamp()",
         "fence = %(fence)s",
     ):
         assert f"<mark>{marked}</mark>" in text
@@ -235,7 +235,9 @@ async def test_public_view_shows_the_board_but_nothing_private(dsn, conn, dead_j
         (Counts(dead=2, running=1), "2 deliveries gave up"),
         # Worse than dead jobs: nothing moves at all.
         (Counts(ready=3, dead=2, oldest_waiting=61), "Nobody is picking up the work"),
-        (Counts(ready=3, running=4, oldest_waiting=61), "The workers cannot keep up"),
+        (Counts(ready=3, running=4, oldest_waiting=61, unserved=61), "The workers cannot keep up"),
+        # Workers are busy with that receiver. More workers would not help it.
+        (Counts(ready=3, running=4, oldest_waiting=61), "A receiver answers too slowly"),
     ],
 )
 def test_headline_names_the_worst_problem(counts, says):

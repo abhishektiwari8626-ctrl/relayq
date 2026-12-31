@@ -74,6 +74,8 @@ class Deliverer:
             delivery = await store.get_delivery(conn, event_id, endpoint_id)
         if delivery is None:
             raise Failure("the event or the endpoint no longer exists", permanent=True)
+        if delivery["deleted"]:
+            raise Failure("the endpoint was deleted", permanent=True)
         if not delivery["enabled"]:
             raise Failure("endpoint disabled", permanent=True)
 

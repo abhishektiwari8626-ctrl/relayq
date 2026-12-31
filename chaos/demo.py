@@ -1,7 +1,7 @@
 """Everything at once, to look at: python -m chaos.demo
 
-Starts the API, some workers, a receiver that is slow and sometimes refuses, and a
-steady stream of events. Then kill a worker by hand and watch the dashboard.
+Starts the API, some workers and a steady stream of events for three customers, whose
+receivers are slow and sometimes refuse. Then kill a worker by hand and watch the dashboard.
 """
 
 import argparse
@@ -23,6 +23,7 @@ from relayq.cli import migrate
 
 RESTART = 20  # seconds, long enough to watch the other workers take over first
 EVENTS = ("order.paid", "order.shipped", "invoice.created", "user.signed_up", "refund.issued")
+CUSTOMERS = {"acme": "Acme Inc.", "globex": "Globex", "initech": "Initech"}
 DEFAULT_DSN = "postgresql://relayq@127.0.0.1:54329/relayq"
 DATABASE = "relayq_demo"
 KILL = "taskkill /F /PID" if WINDOWS else "kill -9"
@@ -58,14 +59,30 @@ async def send_events(client: httpx.AsyncClient, per_second: float) -> None:
         event = {"type": random.choice(EVENTS), "number": number}
         # Without an answer nobody knows whether the event was saved. The key makes
         # sending it again safe.
-        key = {"idempotency-key": secrets.token_hex(8)}
+        headers = {
+            "idempotency-key": secrets.token_hex(8),
+            "relayq-customer": random.choice(list(CUSTOMERS)),
+        }
         while True:
             try:
-                (await client.post("/v1/events", json=event, headers=key)).raise_for_status()
+                (await client.post("/v1/events", json=event, headers=headers)).raise_for_status()
                 break
             except httpx.HTTPError:
                 await asyncio.sleep(0.5)
         await asyncio.sleep(random.expovariate(per_second))
+
+
+async def add_customers(client: httpx.AsyncClient, receiver: str) -> dict[str, str]:
+    """Each with a receiver. Returns their keys."""
+    keys = {}
+    for id, name in CUSTOMERS.items():
+        added = await client.post("/v1/customers", json={"id": id, "name": name})
+        keys[id] = added.raise_for_status().json()["api_key"]
+        endpoint = {"url": f"{receiver}{id}/webhooks"}
+        as_customer = {"relayq-customer": id}
+        added = await client.post("/v1/endpoints", json=endpoint, headers=as_customer)
+        added.raise_for_status()
+    return keys
 
 
 async def replace_dead(workers: list[subprocess.Popen], start_worker) -> None:
@@ -111,14 +128,17 @@ async def demo(args: argparse.Namespace) -> None:
                     if processes[0].poll() is not None:
                         sys.exit(f"The API could not start. Is port {args.port} in use?")
                     await asyncio.sleep(0.2)
-            await client.post("/v1/endpoints", json={"url": f"{receiver.url}hooks"})
+            keys = await add_customers(client, receiver.url)
             workers += [start_worker() for _ in range(args.workers)]
             await asyncio.sleep(1)
             print(f"\n  Dashboard  {url}\n  API key    {key}")
-            print('\n  1. Open the dashboard, sign in with the key and press "Send a test".')
+            print("\n  1. Open the dashboard and sign in with the key.")
+            print('     Press "Send a test" next to a receiver.')
             print("  2. Kill a worker and watch its jobs move:")
             for worker in workers:
                 print(f"    {KILL} {real_pid(worker)}")
+            print("  3. Sign out, and in again as one customer. They see only what is theirs:")
+            print(f"    {keys['acme']}")
             print("\n  Ctrl+C stops everything.\n", flush=True)
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(replace_dead(workers, start_worker))

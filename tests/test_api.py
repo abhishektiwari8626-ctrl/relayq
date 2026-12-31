@@ -86,9 +86,20 @@ async def test_registering_an_endpoint_returns_its_secret_once(client, conn):
     assert created["secret"] not in details.text
 
 
-@pytest.mark.parametrize(
-    "url", ["http://example.com/", "https://127.0.0.1/", "https://localhost/", "nonsense"]
-)
+UNSAFE = ["http://example.com/", "https://127.0.0.1/", "https://localhost/", "nonsense"]
+
+
+@pytest.mark.parametrize("url", UNSAFE)
+async def test_a_safe_url_cannot_be_changed_to_an_unsafe_one(dsn, conn, url):
+    endpoint = await store.create_endpoint(conn, "https://example.com/hook")
+    async with api(dsn, allow_insecure=False) as client:
+        answer = await client.patch(f"/v1/endpoints/{endpoint.id}", json={"url": url})
+
+    assert answer.status_code == 422
+    assert (await store.get_endpoint(conn, endpoint.id, None)).url == "https://example.com/hook"
+
+
+@pytest.mark.parametrize("url", UNSAFE)
 async def test_unsafe_urls_cannot_be_registered(dsn, conn, url):
     async with api(dsn, allow_insecure=False) as client:
         answer = await client.post("/v1/endpoints", json={"url": url})

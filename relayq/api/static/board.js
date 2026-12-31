@@ -7,7 +7,7 @@ const POLL = 1_000;
 const box = document.getElementById("track");
 const handover = document.getElementById("handover");
 const stale = document.getElementById("stale");
-const pause = document.getElementById("pause");
+const freeze = document.getElementById("freeze");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 
@@ -15,15 +15,16 @@ let data = null;
 let clock = 0; // server time minus performance.now()
 let frozen = 0; // server time at which the picture stopped, or 0
 const serverNow = () => frozen || performance.now() + clock;
-const track = new Track(box, { now: serverNow });
+const track = box && new Track(box, { now: serverNow }); // customers do not see the workers
 
 function build() {
+  if (!track) return;
   const said = track.draw(data.track);
   if (handover.textContent !== said) handover.textContent = said;
 }
 
 function frame() {
-  if (!calm.matches && !frozen && !document.hidden) track.move();
+  if (!calm.matches && !frozen && !document.hidden) track?.move();
   requestAnimationFrame(frame);
 }
 
@@ -63,11 +64,11 @@ function show(html) {
 
 async function poll() {
   try {
-    const answer = await fetch("/board", { signal: AbortSignal.timeout(5000) });
+    const answer = await fetch(`/board${location.search}`, { signal: AbortSignal.timeout(5000) });
     if (answer.status === 401) return location.assign("/login");
     if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
     const fresh = await answer.json();
-    if (paused) return;
+    if (still) return;
     data = fresh;
     clock = data.now - performance.now();
     frozen = 0;
@@ -82,40 +83,43 @@ async function poll() {
   }
 }
 
-let paused = false;
-pause.hidden = false;
-pause.addEventListener("click", () => {
-  paused = !paused;
-  pause.textContent = paused ? "Resume" : "Pause";
-  if (paused && data) frozen = performance.now() + clock;
+// Only the picture. Pausing deliveries is something else, on the page of a receiver.
+let still = false;
+freeze.hidden = false;
+freeze.addEventListener("click", () => {
+  still = !still;
+  freeze.textContent = still ? "Unfreeze" : "Freeze";
+  if (still && data) frozen = performance.now() + clock;
   else poll();
 });
 
-const tip = document.createElement("div");
-tip.className = "tip";
-tip.hidden = true;
-document.body.append(tip);
-box.addEventListener("pointermove", (event) => {
-  const a = Track.attemptAt(event);
-  tip.hidden = !a;
-  if (!a) return;
-  const names = { succeeded: "delivered", failed: "failed", lease_expired: "worker lost", released: "handed back" };
-  const seconds = (((a.end ?? serverNow()) - a.start) / 1000).toFixed(1);
-  const title = document.createElement("strong");
-  title.textContent = a.type ?? `Job ${a.job}`;
-  tip.replaceChildren(title, `${a.to ?? ""} ${names[a.outcome] ?? "running"}, ${seconds} s, run ${a.run} of job ${a.job}`);
-  tip.style.left = `${Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
-  tip.style.top = `${event.clientY + 18}px`;
-});
-box.addEventListener("pointerleave", () => (tip.hidden = true));
-box.addEventListener("click", (event) => {
-  const a = Track.attemptAt(event);
-  if (a?.event) location.assign(`/events/${a.event}`);
-});
-new ResizeObserver(() => data && build()).observe(box);
+if (box) {
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  tip.hidden = true;
+  document.body.append(tip);
+  box.addEventListener("pointermove", (event) => {
+    const a = Track.attemptAt(event);
+    tip.hidden = !a;
+    if (!a) return;
+    const names = { succeeded: "delivered", failed: "failed", lease_expired: "worker lost", released: "handed back" };
+    const seconds = (((a.end ?? serverNow()) - a.start) / 1000).toFixed(1);
+    const title = document.createElement("strong");
+    title.textContent = a.type ?? `Job ${a.job}`;
+    tip.replaceChildren(title, `${a.to ?? ""} ${names[a.outcome] ?? "running"}, ${seconds} s, run ${a.run} of job ${a.job}`);
+    tip.style.left = `${Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${event.clientY + 18}px`;
+  });
+  box.addEventListener("pointerleave", () => (tip.hidden = true));
+  box.addEventListener("click", (event) => {
+    const a = Track.attemptAt(event);
+    if (a?.event) location.assign(`/events/${a.event}`);
+  });
+  new ResizeObserver(() => data && build()).observe(box);
+}
 
 (async function loop() {
-  if (!paused && !document.hidden) await poll();
+  if (!still && !document.hidden) await poll();
   setTimeout(loop, POLL);
 })();
 requestAnimationFrame(frame);

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#093e39">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0c12">
   <title>{% block title %}relayq{% endblock %}</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/archivo.woff2" as="font" type="font/woff2" crossorigin>
@@ -13,9 +13,10 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="top stage">
-    <a class="wordmark" href="/"><svg viewBox="0 0 30 22" aria-hidden="true"><rect class="first" x="0" y="2" width="17" height="7" rx="2"/><rect class="second" x="13" y="13" width="17" height="7" rx="2"/></svg>relayq</a>
+  <header class="top">
+    <a class="wordmark" href="/"><svg viewBox="0 0 26 20" aria-hidden="true"><rect x="0" y="0" width="5" height="5"/><rect class="a" x="7" y="0" width="5" height="5"/><rect x="14" y="0" width="5" height="5"/><rect class="a" x="0" y="7" width="5" height="5"/><rect class="a m" x="7" y="7" width="5" height="5"/><rect class="b" x="14" y="7" width="5" height="5"/><rect x="0" y="14" width="5" height="5"/><rect x="7" y="14" width="5" height="5"/><rect class="b" x="14" y="14" width="5" height="5"/><rect class="b" x="21" y="14" width="5" height="5"/></svg>relayq</a>
     {% block tools %}{% endblock %}
+    {% if operator %}<a class="quiet" href="/customers">Customers</a>{% endif %}
     {% if signed_in %}
     <form method="post" action="/logout"><button class="quiet">Sign out</button></form>
     {% else %}

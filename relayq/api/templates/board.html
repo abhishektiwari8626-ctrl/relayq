@@ -5,11 +5,12 @@
   <label class="hidden" for="find">Find an event by its id</label>
   <input id="find" name="id" placeholder="Find an event: evt_…" autocomplete="off" spellcheck="false">
 </form>
-<button class="quiet" id="pause" type="button" hidden>Pause</button>
+<button class="quiet" id="freeze" type="button" hidden>Freeze</button>
 {% endblock %}
 {% block main %}
+{% if operator and scope %}<p class="only">You see only <strong>{{ scope }}</strong>. <a href="/live">Show all customers</a></p>{% endif %}
 <p id="stale" class="stale" role="status" hidden></p>
-<section class="summary stage">
+<section class="summary">
   {% if not signed_in %}<p class="what-is">{{ ABOUT }}</p>{% endif %}
   <div data-part="summary">{{ parts.html.summary | safe }}</div>
   {% if signed_in %}
@@ -20,36 +21,38 @@
   {% endif %}
 </section>
 
-<section class="track stage" aria-labelledby="track-title">
-  <div class="track-head">
+{% if workers %}
+<section class="track panel" aria-labelledby="track-title">
+  <div class="bar-top">
     <div>
       <h2 id="track-title">Workers, last 60 seconds</h2>
-      <p>Each row is a worker, each bar one delivery. If a worker crashes, its jobs move to another row.</p>
+      <p>Each row is a worker, each bar one delivery. If a worker crashes, its jobs move on.</p>
     </div>
     <ul class="legend">
-      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar running" x="1" y="1" width="15" height="10" rx="3"/><path class="tail" d="M17 6h8M25 2v8"/></svg>Running, and time left to report back</li>
-      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar succeeded" x="1" y="1" width="24" height="10" rx="3"/></svg>Delivered</li>
-      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar failed" x="1" y="1" width="24" height="10" rx="3"/></svg>Failed, will retry</li>
-      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar lease_expired" x="1" y="1" width="24" height="10" rx="3"/></svg>Worker lost</li>
+      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar running" x="1" y="1" width="15" height="10" rx="1"/><path class="tail" d="M17 6h8M25 2v8"/></svg>Running, and time left to report back</li>
+      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar succeeded" x="1" y="1" width="24" height="10" rx="1"/></svg>Delivered</li>
+      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar failed" x="1" y="1" width="24" height="10" rx="1"/></svg>Failed, will retry</li>
+      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar lease_expired" x="1" y="1" width="24" height="10" rx="1"/></svg>Worker lost</li>
     </ul>
   </div>
   <div id="track" class="lanes"></div>
   <p id="handover" class="handover" role="status"></p>
 </section>
+{% endif %}
 
 <div class="columns">
-  <section aria-labelledby="attempts-title">
-    <h2 id="attempts-title">Latest attempts</h2>
+  <section class="panel" aria-labelledby="attempts-title">
+    <div class="bar-top"><h2 id="attempts-title">Latest attempts</h2></div>
     <div data-part="attempts">{{ parts.html.attempts | safe }}</div>
   </section>
   <div>
-    <section aria-labelledby="receivers">
-      <h2 id="receivers">Receivers</h2>
+    <section class="panel" aria-labelledby="receivers">
+      <div class="bar-top"><h2 id="receivers">Receivers</h2></div>
       <div data-part="receivers">{{ parts.html.receivers | safe }}</div>
       {% if signed_in %}{% include "_add_receiver.html" %}{% endif %}
     </section>
-    <section aria-labelledby="gave-up">
-      <h2 id="gave-up">Gave up</h2>
+    <section class="panel" aria-labelledby="gave-up">
+      <div class="bar-top"><h2 id="gave-up">Gave up</h2></div>
       <div data-part="dead">{{ parts.html.dead | safe }}</div>
     </section>
   </div>

@@ -1,18 +1,54 @@
 {% extends "base.html" %}
-{% block title %}{{ "Receiver added" if endpoint else "Add a receiver" }}{% endblock %}
+{% block title %}Receiver on relayq{% endblock %}
 {% block main %}
-<div class="page">
+<section class="title">
   <p class="back"><a href="/live">Board</a></p>
-  {% if endpoint %}
-  <h1>Receiver added</h1>
-  <p class="advice"><span class="url">{{ endpoint.url }}</span> now gets every event.</p>
-  <h2>Its secret</h2>
-  <p class="advice">The receiver uses it to check that a webhook really comes from you. Copy it now, because it is not shown again.</p>
-  <pre tabindex="0"><code>{{ endpoint.secret }}</code></pre>
-  <form class="after" method="post" action="/endpoints/{{ endpoint.id }}/test"><button class="primary">Send a test</button></form>
-  {% else %}
-  <h1>Add a receiver</h1>
-  {% include "_add_receiver.html" %}
-  {% endif %}
+  <h1 class="address">{{ r.url | replace("https://", "") | replace("http://", "") }}</h1>
+  <p class="advice">
+    {%- if not r.enabled %}Turned off: {{ r.disabled_reason }}. It gets nothing until you turn it on again.
+    {%- elif r.paused %}Paused. New deliveries wait here, and nothing gets lost.
+    {%- elif r.outcome == "succeeded" %}Working. The last delivery arrived {{ r.finished_at | ago }}.
+    {%- elif r.outcome %}The last delivery failed {{ r.finished_at | ago }}{% if r.error %}: {{ r.error | truncate(200) }}{% endif %}
+    {%- else %}No recent delivery.{% endif -%}
+  </p>
+  <dl class="counts">
+    <div class="{{ 'none' if not r.waiting }}"><dt>Waiting</dt><dd>{{ "{:,}".format(r.waiting) }}</dd></div>
+    <div class="dead {{ 'none' if not r.gave_up }}"><dt>Gave up</dt><dd>{{ "{:,}".format(r.gave_up) }}</dd></div>
+    {% if operator and r.customer != DEFAULT %}<div class="text"><dt>Customer</dt><dd>{{ r.customer }}</dd></div>{% endif %}
+  </dl>
+  <div class="buttons">
+    {% if r.enabled and not r.paused %}
+    <form method="post" action="/endpoints/{{ r.id }}/test"><button class="primary">Send a test</button></form>
+    <form method="post" action="/endpoints/{{ r.id }}/pause"><button>Pause</button></form>
+    {% else %}
+    <form method="post" action="/endpoints/{{ r.id }}/resume"><button class="primary">{{ "Resume" if r.enabled else "Turn on again" }}</button></form>
+    {% endif %}
+  </div>
+</section>
+<div class="page">
+  <section class="panel" aria-labelledby="gave-up">
+    <div class="bar-top">
+      <h2 id="gave-up">Gave up</h2>
+      {% if r.gave_up %}<form method="post" action="/endpoints/{{ r.id }}/replay"><button>Replay all {{ "{:,}".format(r.gave_up) }}</button></form>{% endif %}
+    </div>
+    {% include "_dead.html" %}
+  </section>
+  <section class="panel" aria-labelledby="settings">
+    <div class="bar-top"><h2 id="settings">Settings</h2></div>
+    <form class="add form" method="post" action="/endpoints/{{ r.id }}/change">
+      <label for="url">Address</label>
+      <input id="url" name="url" type="url" required autocomplete="off" spellcheck="false" value="{{ form.url }}"{% if problem and not bad_types %} aria-invalid="true" aria-describedby="settings-help" autofocus{% endif %}>
+      <label for="event_types">Only these events</label>
+      <input id="event_types" name="event_types" placeholder="All events" autocomplete="off" spellcheck="false" value="{{ form.event_types }}" aria-describedby="types-help{{ " settings-help" if bad_types }}"{% if bad_types %} aria-invalid="true" autofocus{% endif %}>
+      <p id="types-help">For example <code>order.paid, invoice.*</code>. To hear about deliveries that gave up, name <code>{{ FAILED }}</code> here. Choose a receiver on another server for that.</p>
+      {% if problem %}<p id="settings-help" class="problem" role="alert">This was not saved: {{ problem }}.</p>{% endif %}
+      <button>Save</button>
+    </form>
+  </section>
+  <details class="danger">
+    <summary>Delete this receiver</summary>
+    <p>It gets nothing more, and {{ "{:,}".format(r.waiting) }} waiting {{ "delivery is" if r.waiting == 1 else "deliveries are" }} cancelled. This cannot be undone.</p>
+    <form method="post" action="/endpoints/{{ r.id }}/delete"><button class="final">Delete for good</button></form>
+  </details>
 </div>
 {% endblock %}

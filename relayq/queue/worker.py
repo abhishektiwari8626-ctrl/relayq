@@ -12,6 +12,7 @@ too, and each of them uses up one attempt.
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import random
@@ -19,9 +20,10 @@ import signal
 import socket
 import time
 import uuid
+from collections import Counter as Counts
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Self
+from typing import Any, Self
 
 from prometheus_client import Counter, Histogram
 from psycopg import AsyncConnection, OperationalError
@@ -45,6 +47,8 @@ STALE_WRITES = Counter(
 )
 
 RECONNECT_PAUSE = 0.5  # seconds between tries while the database is down
+QUICK = 2  # seconds a job may take for its lane to count as quick
+QUICK_LANES = 2000  # how many quick lanes a worker remembers
 
 
 class Failure(Exception):
@@ -64,6 +68,7 @@ class Settings:
     lease_seconds: float = 30
     concurrency: int = 20
     shutdown_grace: float = 20
+    lane_limit: int | None = None  # jobs of one lane at once; None: a quarter of concurrency
 
     def __post_init__(self) -> None:
         if self.lease_seconds <= 0:
@@ -72,6 +77,10 @@ class Settings:
             raise ValueError("concurrency must be at least 1")
         if self.shutdown_grace < 0:
             raise ValueError("shutdown_grace cannot be negative")
+        if self.lane_limit is None:
+            object.__setattr__(self, "lane_limit", max(1, self.concurrency // 4))
+        if self.lane_limit < 1:
+            raise ValueError("lane_limit must be at least 1")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Self:
@@ -79,6 +88,7 @@ class Settings:
             lease_seconds=float(env.get("LEASE_SECONDS", 30)),
             concurrency=int(env.get("CONCURRENCY", 20)),
             shutdown_grace=float(env.get("SHUTDOWN_GRACE", 20)),
+            lane_limit=int(env["LANE_LIMIT"]) if "LANE_LIMIT" in env else None,
         )
 
 
@@ -120,6 +130,7 @@ class _Held:
     # Local time after which the lease must be assumed gone. Always a little
     # earlier than the database's own deadline, see Worker._claim.
     deadline: float
+    started: float = field(default_factory=time.monotonic, init=False)
     lost: bool = field(default=False, init=False)
     released: bool = field(default=False, init=False)
 
@@ -155,6 +166,8 @@ class Worker:
         # behind a slow query.
         self._heartbeat_db = _Database(dsn)
         self._held: dict[asyncio.Task[None], _Held] = {}
+        # Lanes whose latest job worked and was quick, the most recent one last.
+        self._quick: dict[str, None] = {}
         self._stopping = asyncio.Event()
         self._wake = asyncio.Event()  # a slot became free, or we are stopping
 
@@ -182,6 +195,12 @@ class Worker:
     # --- Claiming ------------------------------------------------------------
 
     async def _claim_loop(self) -> None:
+        # Without this, every lane would be unproven after each deploy.
+        with contextlib.suppress(OperationalError):
+            lanes = await queue.quick_lanes(
+                await self._db.connection(), seconds=QUICK, attempts=5000
+            )
+            self._quick = dict.fromkeys(lanes[:QUICK_LANES])
         while not self._stopping.is_set():
             self._wake.clear()
             free = self._settings.concurrency - len(self._held)
@@ -198,7 +217,12 @@ class Worker:
             asked = time.monotonic()
             with CLAIM_SECONDS.time():
                 jobs = await queue.claim(
-                    conn, worker=self.name, limit=limit, lease_seconds=self._settings.lease_seconds
+                    conn,
+                    worker=self.name,
+                    limit=limit,
+                    lease_seconds=self._settings.lease_seconds,
+                    lane_limit=self._settings.lane_limit,
+                    **self._lanes(),
                 )
         except OperationalError as e:
             # If the claim was saved and only the answer got lost, nobody runs
@@ -213,8 +237,33 @@ class Worker:
             task.add_done_callback(self._forget)
         return len(jobs)
 
+    def _lanes(self) -> dict[str, Any]:
+        """What claim() has to know so that lanes that hang cannot take every slot.
+
+        Half of the slots are kept for lanes that have proved to be quick. A receiver that
+        hangs, or that nobody has heard of yet, competes for the other half only.
+        """
+        now = time.monotonic()
+        busy = Counts(held.job.lane for held in self._held.values() if held.job.lane)
+        hanging = {h.job.lane for h in self._held.values() if now - h.started > QUICK}
+        quick = [lane for lane in self._quick if lane not in hanging]
+        taken = sum(number for lane, number in busy.items() if lane not in set(quick))
+        half = max(1, self._settings.concurrency // 2)
+        return {"busy": busy, "quick": quick, "unproven": max(0, half - taken)}
+
+    def _judge(self, held: _Held) -> None:
+        """Remember whether the lane of a finished job is quick."""
+        lane = held.job.lane
+        self._quick.pop(lane, None)
+        worked = not held.handler.cancelled() and held.handler.exception() is None
+        if lane and worked and time.monotonic() - held.started <= QUICK:
+            self._quick[lane] = None
+            if len(self._quick) > QUICK_LANES:
+                del self._quick[next(iter(self._quick))]
+
     def _forget(self, task: asyncio.Task[None]) -> None:
         held = self._held.pop(task)
+        self._judge(held)
         self._wake.set()
         if not task.cancelled() and (error := task.exception()):
             # The lease runs out by itself and the reaper takes over.

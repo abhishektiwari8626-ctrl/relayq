@@ -7,27 +7,29 @@ the matching check to notice.
 import asyncio
 import random
 from collections import Counter
+from datetime import timedelta
 
 import httpx
 import psycopg
 import pytest
 
-from chaos.invariants import check
+from chaos.invariants import Pause, check
 from chaos.postgres import CrashablePostgres
 from chaos.receiver import Receiver
 
-EVENTS = {"evt_1", "evt_2"}
+EVENTS = {"evt_1": 1, "evt_2": 2}  # and which endpoint has to get them
 
 
 @pytest.fixture
 async def healthy(conn):
     """Two delivered jobs and one dead job of each harmful kind."""
     await conn.execute(
-        "INSERT INTO jobs (kind, payload, dedupe_key, state, attempt, fence, finished_at) VALUES"
-        " ('webhook', '{\"event_id\": \"evt_1\"}', 'evt_1:1', 'succeeded', 1, 1, now()),"
-        " ('webhook', '{\"event_id\": \"evt_2\"}', 'evt_2:1', 'succeeded', 2, 2, now()),"
-        " ('always_fails', '{}', 'bad_1', 'dead', 1, 1, now()),"
-        " ('kills_worker', '{}', 'bad_2', 'dead', 1, 1, now())"
+        "INSERT INTO jobs (kind, payload, dedupe_key, state, attempt, fence, finished_at, lane)"
+        " VALUES"
+        " ('webhook', '{\"event_id\": \"evt_1\"}', 'evt_1:1', 'succeeded', 1, 1, now(), '1'),"
+        " ('webhook', '{\"event_id\": \"evt_2\"}', 'evt_2:2', 'succeeded', 2, 2, now(), '2'),"
+        " ('always_fails', '{}', 'bad_1', 'dead', 1, 1, now(), ''),"
+        " ('kills_worker', '{}', 'bad_2', 'dead', 1, 1, now(), '')"
     )
     await conn.execute(
         "INSERT INTO job_attempts (job_id, fence, worker, finished_at, outcome) VALUES"
@@ -42,11 +44,14 @@ async def healthy(conn):
     return conn
 
 
-async def failed_checks(conn, received=("evt_1", "evt_2"), accepted=((1, 1), (2, 2))):
+async def failed_checks(
+    conn, first=("evt_1",), second=("evt_2",), accepted=((1, 1), (2, 2)), pauses=()
+):
     results = await check(
         conn,
         events=EVENTS,
-        received=Counter(received),
+        received={1: Counter(first), 2: Counter(second)},
+        pauses=pauses,
         accepted=set(accepted),
         harmful_jobs=2,
     )
@@ -55,7 +60,7 @@ async def failed_checks(conn, received=("evt_1", "evt_2"), accepted=((1, 1), (2,
 
 async def test_healthy_result_passes_and_duplicates_are_allowed(healthy):
     assert await failed_checks(healthy) == {}
-    assert await failed_checks(healthy, ["evt_1", "evt_1", "evt_2"]) == {}
+    assert await failed_checks(healthy, ["evt_1", "evt_1"]) == {}
 
 
 @pytest.mark.parametrize(
@@ -98,7 +103,25 @@ async def test_each_kind_of_damage_is_noticed(healthy, damage, expected):
 
 
 async def test_event_the_receiver_never_got_is_noticed(healthy):
-    assert await failed_checks(healthy, ["evt_1"]) == {"Normal jobs the receiver never got": 1}
+    never_got = {"Normal jobs the receiver never got": 1}
+    assert await failed_checks(healthy, second=[]) == never_got
+
+
+async def test_event_that_reached_somebody_else_as_well_is_noticed(healthy):
+    leaked = {"Webhooks that reached the wrong receiver": 1}
+    assert await failed_checks(healthy, first=["evt_1", "evt_2"]) == leaked
+    assert await failed_checks(healthy, first=["evt_1", "evt_9"]) == leaked
+
+
+async def test_delivery_to_a_paused_receiver_is_noticed(healthy):
+    [now] = await (await healthy.execute("SELECT now()")).fetchone()
+    minute = timedelta(minutes=1)
+    while_it_ran = Pause(1, now - minute, now + minute)
+    before = Pause(1, now - 2 * minute, now - minute)
+    assert await failed_checks(healthy, pauses=[before]) == {}
+    assert await failed_checks(healthy, pauses=[before, while_it_ran]) == {
+        "Deliveries started while their receiver was paused": 1
+    }
 
 
 async def test_write_accepted_from_a_zombie_is_noticed(healthy):
