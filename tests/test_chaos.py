@@ -104,7 +104,7 @@ async def test_completion_the_worker_could_not_log_is_fine(healthy):
 
 
 async def test_receiver_records_what_it_accepted_and_only_that():
-    async with Receiver(random.Random(1), failure_rate=0.5, max_delay=0) as receiver:
+    async with Receiver(random.Random(1), failure_rate=0.5, delay=lambda rng: 0) as receiver:
         async with httpx.AsyncClient() as client:
             answers = await asyncio.gather(
                 *(

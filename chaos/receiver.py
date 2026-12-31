@@ -4,18 +4,25 @@ import asyncio
 import contextlib
 import random
 from collections import Counter
+from collections.abc import Callable
 from typing import Self
 
 
 class Receiver:
     """Use as `async with Receiver(...) as receiver`, then POST to `receiver.url`."""
 
-    def __init__(self, rng: random.Random, *, failure_rate: float, max_delay: float) -> None:
+    def __init__(
+        self,
+        rng: random.Random,
+        *,
+        failure_rate: float,
+        delay: Callable[[random.Random], float],
+    ) -> None:
         self.received: Counter[str] = Counter()  # webhook-id -> times accepted
         self.refused = 0
         self._rng = rng
         self._failure_rate = failure_rate
-        self._max_delay = max_delay
+        self._delay = delay  # seconds one request takes
 
     async def __aenter__(self) -> Self:
         self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0, backlog=1024)
@@ -44,7 +51,7 @@ class Receiver:
     async def _answer(self, webhook_id: str) -> str:
         # Accepting in the middle of the wait leaves time on both sides for a
         # worker to die: before the delivery, and after it but before the answer.
-        delay = self._rng.uniform(0, self._max_delay)
+        delay = self._delay(self._rng)
         await asyncio.sleep(delay / 2)
         if self._rng.random() < self._failure_rate:
             self.refused += 1

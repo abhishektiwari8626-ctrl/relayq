@@ -30,6 +30,7 @@ from relayq.queue import queue
 
 WORKERS = 6
 LEASE_SECONDS = 1.5
+CONCURRENCY = 40
 ALWAYS_FAIL, KILL_WORKER = 20, 3
 # Kills and lost leases use up attempts as well, so normal jobs get many.
 NORMAL_ATTEMPTS, HARMFUL_ATTEMPTS = 25, 5
@@ -130,8 +131,9 @@ class Fleet:
         """Freeze a worker past its lease. True if it woke up holding lost jobs."""
         while len(awake := [w for w in self.workers if not w.frozen]) <= 2:  # noqa: ASYNC110
             await asyncio.sleep(0.1)  # somebody has to be left to do the work
-        # The one running longest: a worker that is still starting holds no jobs.
-        worker = min(awake, key=lambda w: w.log.name)
+        # The one that finished a job most recently, because it surely holds others.
+        # A worker that has just started has an empty log.
+        worker = max(awake, key=lambda w: (w.log.stat().st_size > 0, w.log.stat().st_mtime_ns))
         worker.freeze()
         already_logged = worker.log.stat().st_size
         await asyncio.sleep(seconds)
@@ -151,6 +153,11 @@ class Fleet:
     def kill_all(self) -> None:
         for worker in self.workers:
             worker.kill()
+
+
+def request_time(rng: random.Random) -> float:
+    """Mostly quick, but one in ten takes about as long as the lease or longer."""
+    return rng.uniform(1, 3) if rng.random() < 0.1 else rng.uniform(0, 0.4)
 
 
 def plan(rng: random.Random, seconds: float) -> list[tuple[float, str]]:
@@ -184,7 +191,7 @@ async def cause_trouble(
             if fault == "kill":
                 fleet.kill_one(rng)
             elif fault == "freeze":
-                length = LEASE_SECONDS * rng.uniform(1.3, 2.5)
+                length = LEASE_SECONDS * rng.uniform(1.3, 4)
                 freezes.append(running.create_task(fleet.freeze_one(length)))
             else:
                 if crashes:
@@ -264,23 +271,28 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
     rng.shuffle(jobs)
     faults = plan(rng, args.seconds)
 
-    async with Receiver(random.Random(rng.random()), failure_rate=0.05, max_delay=0.4) as receiver:
+    async with Receiver(
+        random.Random(rng.random()), failure_rate=0.05, delay=request_time
+    ) as receiver:
         env = os.environ | {
             "DATABASE_URL": db.dsn,
             "RECEIVER_URL": receiver.url,
             "LEASE_SECONDS": str(LEASE_SECONDS),
+            "CONCURRENCY": str(CONCURRENCY),
         }
-        # Half the jobs are waiting from the start. The rest arrive during the faults.
-        half = len(jobs) // 2
+        # Most jobs arrive during the faults. A long queue from the start would hide
+        # bugs: retried jobs go to its end, so a zombie would always wake up before
+        # anybody else has taken over its job.
+        first = len(jobs) // 20
         async with await AsyncConnection.connect(db.dsn, autocommit=True) as conn:
-            await enqueue(conn, jobs[:half])
+            await enqueue(conn, jobs[:first])
 
         fleet = Fleet(env, logs)
         supervisor = asyncio.create_task(fleet.supervise())
         try:
             begin = time.monotonic()
             async with asyncio.TaskGroup() as group:
-                group.create_task(enqueue_through_crashes(db.dsn, jobs[half:], args.seconds * 0.7))
+                group.create_task(enqueue_through_crashes(db.dsn, jobs[first:], args.seconds * 0.9))
                 trouble = group.create_task(cause_trouble(faults, rng, fleet, db))
             async with await AsyncConnection.connect(db.dsn, autocommit=True) as conn:
                 left = await open_jobs(conn)
