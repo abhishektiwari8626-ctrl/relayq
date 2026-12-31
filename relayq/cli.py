@@ -8,6 +8,7 @@ from importlib import resources
 
 import psycopg
 import uvicorn
+from prometheus_client import start_http_server
 
 from relayq.api.app import create_app
 from relayq.db import make_pool
@@ -19,6 +20,7 @@ from relayq.webhooks.deliver import KIND, Deliverer, http_client
 MIGRATIONS = [
     ("queue-001", resources.files("relayq.queue") / "schema.sql"),
     ("webhooks-001", resources.files("relayq.webhooks") / "schema.sql"),
+    ("api-001", resources.files("relayq.api") / "schema.sql"),
 ]
 
 # Any fixed number works, as long as every copy of this program uses the same one.
@@ -61,9 +63,13 @@ def main() -> None:
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         parser.error("set DATABASE_URL, for example postgresql://relayq@127.0.0.1:54329/relayq")
-    insecure = os.environ.get("ALLOW_INSECURE_TARGETS", "false")
-    if insecure not in ("true", "false"):
-        parser.error("ALLOW_INSECURE_TARGETS must be true or false")
+    switches = {}
+    for name in ("ALLOW_INSECURE_TARGETS", "PUBLIC_DASHBOARD"):
+        value = os.environ.get(name, "false")
+        if value not in ("true", "false"):
+            parser.error(f"{name} must be true or false")
+        switches[name] = value == "true"
+    insecure = switches["ALLOW_INSECURE_TARGETS"]
 
     if args.command == "migrate":
         applied = migrate(dsn)
@@ -72,12 +78,18 @@ def main() -> None:
     if args.command == "worker":
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
         logging.getLogger("httpx").setLevel(logging.WARNING)
-        task = run_worker(dsn, Settings.from_env(os.environ), allow_insecure=insecure == "true")
+        if port := os.environ.get("METRICS_PORT"):
+            if not port.isdecimal():
+                parser.error("METRICS_PORT must be a port number")
+            start_http_server(int(port), os.environ.get("METRICS_HOST", "127.0.0.1"))
+        task = run_worker(dsn, Settings.from_env(os.environ), allow_insecure=insecure)
     else:
         key = os.environ.get("API_KEY", "")
         if len(key) < 16:
             parser.error("set API_KEY to a random secret of at least 16 characters")
-        app = create_app(dsn, key, allow_insecure=insecure == "true")
+        app = create_app(
+            dsn, key, allow_insecure=insecure, public_dashboard=switches["PUBLIC_DASHBOARD"]
+        )
         task = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port)).serve()
     # psycopg's async mode does not support Windows' default event loop.
     with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:

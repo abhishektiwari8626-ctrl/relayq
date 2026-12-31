@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 
 import httpx
+from prometheus_client import Histogram
 from psycopg_pool import AsyncConnectionPool
 
 from relayq.queue.queue import Job
@@ -20,6 +21,11 @@ from relayq.webhooks.store import KIND
 __all__ = ["KIND", "Deliverer", "http_client"]
 
 MAX_RETRY_AFTER = 3600
+DELIVERY_SECONDS = Histogram(
+    "delivery_duration_seconds",
+    "Time from looking up the receiver to the end of its answer, failures included",
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 15),
+)
 
 
 def http_client(verify: ssl.SSLContext | bool = True) -> httpx.AsyncClient:
@@ -72,10 +78,11 @@ class Deliverer:
             raise Failure("endpoint disabled", permanent=True)
 
         try:
-            async with asyncio.timeout(self._timeout):
-                answer = await self._send(
-                    event_id, delivery["url"], delivery["secret"], delivery["payload_bytes"]
-                )
+            with DELIVERY_SECONDS.time():
+                async with asyncio.timeout(self._timeout):
+                    answer = await self._send(
+                        event_id, delivery["url"], delivery["secret"], delivery["payload_bytes"]
+                    )
         except TimeoutError:
             raise Failure(f"no answer within {self._timeout:g} s") from None
 

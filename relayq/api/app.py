@@ -8,19 +8,19 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from psycopg import AsyncConnection, OperationalError
-from psycopg.rows import dict_row
 from pydantic import BaseModel, ValidationError
 
+from relayq.api.dashboard import HERE, dashboard
+from relayq.api.metrics import metrics
+from relayq.api.queries import fetch
 from relayq.db import make_pool
 from relayq.queue import queue
-from relayq.sql import load_queries
 from relayq.webhooks import store
 from relayq.webhooks.ssrf import UnsafeTarget, find_addresses, parse_target
-
-_SQL = load_queries(__package__)
 
 MAX_BODY = 256 * 1024
 MAX_ID = 2**63 - 1
@@ -34,7 +34,12 @@ class NewEndpoint(BaseModel):
 
 
 def create_app(
-    dsn: str, api_key: str, *, allow_insecure: bool = False, db_timeout: float = 5
+    dsn: str,
+    api_key: str,
+    *,
+    allow_insecure: bool = False,
+    public_dashboard: bool = False,
+    db_timeout: float = 5,
 ) -> FastAPI:
     pool = make_pool(dsn, max_size=10, timeout=db_timeout)
 
@@ -65,6 +70,11 @@ def create_app(
         async with pool.connection() as conn:
             await conn.execute("SELECT 1")
         return {"status": "ok"}
+
+    @app.get("/metrics")
+    async def show_metrics() -> Response:
+        async with pool.connection() as conn:
+            return Response(await metrics(conn), media_type="text/plain; version=0.0.4")
 
     # The routes read their body themselves. FastAPI would read all of it, whatever its
     # size, before it even looks at the key.
@@ -112,11 +122,11 @@ def create_app(
         if not re.fullmatch(r"evt_\w+", event_id, re.ASCII):
             raise HTTPException(404, "no such event")
         async with pool.connection() as conn:
-            events = await _fetch(conn, "event", id=event_id)
+            events = await fetch(conn, "event", id=event_id)
             if not events:
                 raise HTTPException(404, "no such event")
-            deliveries = await _fetch(conn, "deliveries", id=event_id)
-            attempts = await _fetch(conn, "attempts", job_ids=[d["job_id"] for d in deliveries])
+            deliveries = await fetch(conn, "deliveries", id=event_id)
+            attempts = await fetch(conn, "attempts", job_ids=[d["job_id"] for d in deliveries])
         [event] = events
         for delivery in deliveries:
             delivery["attempts"] = [
@@ -136,7 +146,7 @@ def create_app(
         """Newest first. Pass `next_cursor` as `cursor` to get the next page."""
         async with pool.connection() as conn:
             # One more than asked for, to find out whether there is another page.
-            jobs = await _fetch(conn, "jobs", state=state, before=cursor, limit=limit + 1)
+            jobs = await fetch(conn, "jobs", state=state, before=cursor, limit=limit + 1)
         page = jobs[:limit]
         return {"jobs": page, "next_cursor": page[-1]["id"] if len(jobs) > limit else None}
 
@@ -155,17 +165,13 @@ def create_app(
         return {"id": job_id, "state": "cancelled"}
 
     app.include_router(v1)
+    app.include_router(dashboard(pool, api_key, public=public_dashboard, read_body=_read_body))
+    app.mount("/static", StaticFiles(directory=HERE / "static"))
     return app
 
 
-async def _fetch(conn: AsyncConnection, query: str, **params: Any) -> list[dict[str, Any]]:
-    async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(_SQL[query], params)
-        return await cur.fetchall()
-
-
 async def _explain_refusal(conn: AsyncConnection, job_id: int, reason: str) -> None:
-    if await _fetch(conn, "job_exists", id=job_id):
+    if await fetch(conn, "job_exists", id=job_id):
         raise HTTPException(409, reason)
     raise HTTPException(404, "no such job")
 

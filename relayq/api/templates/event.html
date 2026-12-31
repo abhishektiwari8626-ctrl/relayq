@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ event.type }} on relayq{% endblock %}
+{% block main %}
+<div class="page">
+  <p class="back"><a href="/">Board</a></p>
+  <h1>{{ event.type }}</h1>
+  <p class="advice">Accepted <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M:%S") }} UTC</time> as <code>{{ event.id }}</code></p>
+
+  {% for d in deliveries %}
+  <section class="delivery">
+    <div class="delivery-head">
+      <h2 class="url">{{ d.url }}</h2>
+      {% if signed_in and d.state == "dead" %}
+      <form method="post" action="/jobs/{{ d.job_id }}/replay"><input type="hidden" name="event" value="{{ event.id }}"><button>Replay</button></form>
+      {% endif %}
+    </div>
+    <p class="next {{ d.state }}">{{ explain(d) }}</p>
+    {% if d.attempts %}
+    <ol class="attempts">
+      {% for a in d.attempts %}
+      <li class="{{ a.outcome or 'running' }}">
+        <time datetime="{{ a.started_at.isoformat() }}">{{ a.started_at.strftime("%H:%M:%S") }}</time>
+        <div>
+          <p><span class="result {{ a.outcome or 'running' }}">{{ OUTCOMES[a.outcome] }}</span>{% if a.finished_at %} after {{ (a.finished_at - a.started_at).total_seconds() | duration }}{% endif %}, {{ a.worker | worker }}</p>
+          {% if a.outcome == "lease_expired" %}<p class="why">The worker stopped renewing its lease, so the job was given to another one. The receiver may have got this webhook.</p>
+          {% elif a.error %}<p class="why">{{ a.error }}</p>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+  </section>
+  {% else %}
+  <p class="empty">No endpoint was enabled when this event arrived, so there was nobody to deliver it to.</p>
+  {% endfor %}
+
+  {% if payload is not none %}
+  <h2>Payload</h2>
+  <p class="advice">Exactly the bytes that are signed and sent.</p>
+  <pre tabindex="0"><code>{{ payload }}</code></pre>
+  {% endif %}
+</div>
+{% endblock %}
