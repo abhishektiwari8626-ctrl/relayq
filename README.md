@@ -42,8 +42,7 @@ full results and how to repeat them](docs/chaos.md).
 
 ```mermaid
 flowchart TB
-    app[Your application] -- "POST /v1/events" --> api[API]
-    api -- "event and jobs in one transaction" --> db[(PostgreSQL)]
+    app[Your application] -- "the API saves event and jobs together" --> db[(PostgreSQL)]
     db -- "claim: a lease and a fence" --> w[Workers]
     w -- "renew the lease, save the result" --> db
     db --> dash[Dashboard and metrics]
