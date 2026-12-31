@@ -28,3 +28,15 @@ jobs:
       # The same PostgreSQL as on a developer's machine.
       - run: docker compose up -d --wait
       - run: uv run pytest
+
+  chaos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      # A shorter run than the full test. Every CI run tries a new seed and prints it.
+      - run: uv run python -m chaos.run --jobs 3000 --seconds 8 --seed ${{ github.run_number }}
