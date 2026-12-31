@@ -10,21 +10,19 @@ RETURNING id;
 -- be quick get at most `unproven` together. So receivers that hang cannot take every slot.
 -- Each step of `lanes` jumps to the next lane in the index: it costs the same however many
 -- jobs wait.
-WITH RECURSIVE lanes AS (
-  (SELECT lane FROM jobs WHERE state = 'ready' ORDER BY lane LIMIT 1)
+WITH RECURSIVE lanes AS (  -- each with the time of its oldest job
+  (SELECT lane, run_at FROM jobs WHERE state = 'ready' ORDER BY lane, run_at, id LIMIT 1)
   UNION ALL
-  SELECT (SELECT j.lane FROM jobs j WHERE j.state = 'ready' AND j.lane > l.lane
-          ORDER BY j.lane LIMIT 1)
-  FROM lanes l WHERE l.lane IS NOT NULL
+  SELECT next.* FROM lanes l CROSS JOIN LATERAL (
+    SELECT lane, run_at FROM jobs WHERE state = 'ready' AND lane > l.lane
+    ORDER BY lane, run_at, id LIMIT 1
+  ) next
 ), waiting AS (
-  SELECT l.lane, oldest.run_at, l.lane = '' OR l.lane = ANY(%(quick)s) AS quick,
+  SELECT l.lane, l.run_at, l.lane = '' OR l.lane = ANY(%(quick)s) AS quick,
          CASE l.lane WHEN '' THEN %(limit)s ELSE %(lane_limit)s - coalesce(busy.jobs, 0) END AS room
   FROM lanes l
-  CROSS JOIN LATERAL (
-    SELECT run_at FROM jobs WHERE state = 'ready' AND lane = l.lane ORDER BY run_at, id LIMIT 1
-  ) oldest
   LEFT JOIN unnest(%(busy)s::text[], %(busy_jobs)s::int[]) AS busy(lane, jobs) ON busy.lane = l.lane
-  WHERE oldest.run_at <= now() AND NOT EXISTS (SELECT FROM paused_lanes p WHERE p.lane = l.lane)
+  WHERE l.run_at <= now() AND NOT EXISTS (SELECT FROM paused_lanes p WHERE p.lane = l.lane)
 ), picked AS (
   SELECT id FROM (
     -- By lot among those with the fewest running, or old lanes that hang would always win.
