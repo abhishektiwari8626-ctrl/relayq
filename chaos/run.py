@@ -27,10 +27,12 @@ from chaos.postgres import CrashablePostgres
 from chaos.receiver import Receiver
 from relayq.cli import migrate
 from relayq.queue import queue
+from relayq.webhooks import store
 
 WORKERS = 6
 LEASE_SECONDS = 1.5
 CONCURRENCY = 40
+SENDERS = 8  # connections that create events
 ALWAYS_FAIL, KILL_WORKER = 20, 3
 # Kills and lost leases use up attempts as well, so normal jobs get many.
 NORMAL_ATTEMPTS, HARMFUL_ATTEMPTS = 25, 5
@@ -200,39 +202,57 @@ async def cause_trouble(
     return sum(freeze.result() for freeze in freezes)
 
 
-async def enqueue(conn: AsyncConnection, jobs: list[tuple[str, str]]) -> None:
+async def send(conn: AsyncConnection, jobs: list[tuple[str, str]]) -> set[str]:
+    """Create all of them in one transaction. Returns the ids of the events."""
+    events = set()
     async with conn.transaction():
         for kind, name in jobs:
-            await queue.enqueue(
-                conn,
-                kind,
-                {"webhook_id": name},
-                max_attempts=NORMAL_ATTEMPTS if kind == "deliver" else HARMFUL_ATTEMPTS,
-                dedupe_key=name,
-            )
+            if kind == "event":
+                event = await store.create_event(
+                    conn,
+                    type="chaos.test",
+                    payload=b'{"type":"chaos.test","name":"%b"}' % name.encode(),
+                    idempotency_key=name,
+                    max_attempts=NORMAL_ATTEMPTS,
+                )
+                events.add(event.id)
+            else:
+                await queue.enqueue(conn, kind, max_attempts=HARMFUL_ATTEMPTS, dedupe_key=name)
+    return events
 
 
-async def enqueue_through_crashes(dsn: str, jobs: list[tuple[str, str]], seconds: float) -> None:
-    """Enqueue in small transactions while the database keeps crashing.
+async def send_through_crashes(
+    dsn: str, jobs: list[tuple[str, str]], seconds: float, events: set[str]
+) -> None:
+    """Send in small transactions, spread over the given time, while the database crashes.
 
     When a connection breaks during a commit, nobody can tell whether it was saved.
-    Sending the same batch again is safe because of the dedupe keys.
+    Sending the same batch again is safe because of the idempotency and dedupe keys.
     """
     size = 25
     batches = [jobs[i : i + size] for i in range(0, len(jobs), size)]
-    conn = None
-    for batch in batches:
-        while True:
-            try:
-                if conn is None or conn.closed:
-                    conn = await AsyncConnection.connect(dsn, autocommit=True, connect_timeout=2)
-                await enqueue(conn, batch)
-                break
-            except OperationalError:
-                await asyncio.sleep(0.1)
-        await asyncio.sleep(seconds / len(batches))
-    if conn is not None:
-        await conn.close()
+    begin = time.monotonic()
+
+    async def sender(first: int) -> None:
+        conn = None
+        for n in range(first, len(batches), SENDERS):
+            await asyncio.sleep(max(0, begin + seconds * n / len(batches) - time.monotonic()))
+            while True:
+                try:
+                    if conn is None or conn.closed:
+                        conn = await AsyncConnection.connect(
+                            dsn, autocommit=True, connect_timeout=2
+                        )
+                    events.update(await send(conn, batches[n]))
+                    break
+                except OperationalError:
+                    await asyncio.sleep(0.1)
+        if conn is not None:
+            await conn.close()
+
+    async with asyncio.TaskGroup() as senders:
+        for first in range(SENDERS):
+            senders.create_task(sender(first))
 
 
 def accepted_completions(logs: Path) -> set[tuple[int, int]]:
@@ -264,8 +284,7 @@ async def open_jobs(conn: AsyncConnection) -> int:
 
 async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> bool:
     rng = random.Random(args.seed)
-    events = {f"evt_{n:05}" for n in range(args.jobs)}
-    jobs = [("deliver", event) for event in sorted(events)]
+    jobs = [("event", f"event_{n}") for n in range(args.jobs)]
     jobs += [("always_fails", f"fails_{n}") for n in range(ALWAYS_FAIL)]
     jobs += [("kills_worker", f"kills_{n}") for n in range(KILL_WORKER)]
     rng.shuffle(jobs)
@@ -276,7 +295,6 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
     ) as receiver:
         env = os.environ | {
             "DATABASE_URL": db.dsn,
-            "RECEIVER_URL": receiver.url,
             "LEASE_SECONDS": str(LEASE_SECONDS),
             "CONCURRENCY": str(CONCURRENCY),
         }
@@ -285,14 +303,17 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
         # anybody else has taken over its job.
         first = len(jobs) // 20
         async with await AsyncConnection.connect(db.dsn, autocommit=True) as conn:
-            await enqueue(conn, jobs[:first])
+            await store.create_endpoint(conn, receiver.url)
+            events = await send(conn, jobs[:first])
 
         fleet = Fleet(env, logs)
         supervisor = asyncio.create_task(fleet.supervise())
         try:
             begin = time.monotonic()
             async with asyncio.TaskGroup() as group:
-                group.create_task(enqueue_through_crashes(db.dsn, jobs[first:], args.seconds * 0.9))
+                group.create_task(
+                    send_through_crashes(db.dsn, jobs[first:], args.seconds * 0.9, events)
+                )
                 trouble = group.create_task(cause_trouble(faults, rng, fleet, db))
             async with await AsyncConnection.connect(db.dsn, autocommit=True) as conn:
                 left = await open_jobs(conn)
@@ -338,6 +359,8 @@ async def chaos(args: argparse.Namespace, db: CrashablePostgres, logs: Path) -> 
     print(f"| Webhooks received more than once | (reported) | {repeated} | normal |\n")
 
     problems = [r.name for r in results if not r.ok]
+    if len(events) != args.jobs:
+        problems.append(f"{len(events)} different events for {args.jobs} idempotency keys")
     if not emptied:
         problems.append(f"the queue was not empty after {DRAIN_TIMEOUT} s")
     if fleet.unexpected_exits:
