@@ -148,7 +148,9 @@ def duration(seconds: float) -> str:
 
 def ago(moment: datetime) -> str:
     seconds = (datetime.now(UTC) - moment).total_seconds()
-    return "just now" if seconds < 1 else f"{duration(round(seconds))} ago"
+    if seconds < 60:
+        return "just now" if seconds < 1 else f"{seconds:.0f} s ago"
+    return f"{duration(seconds)} ago"
 
 
 def explain(job: dict[str, Any], accepted: datetime) -> str:
@@ -394,6 +396,7 @@ def dashboard(
                 422,
                 form=form | {"customer": customer},
                 problem=_problem(e),
+                bad_types=isinstance(e, ValueError),
                 customers=await customers(who),
             )
         boards.forget()
@@ -411,7 +414,7 @@ def dashboard(
         who: Caller,
         status: int = 200,
         form: dict[str, str] | None = None,
-        problem: str | None = None,
+        error: Exception | None = None,
     ) -> HTMLResponse:
         receiver = await find_receiver(endpoint_id, who)
         if receiver is None:
@@ -438,7 +441,8 @@ def dashboard(
                 "url": receiver["url"],
                 "event_types": ", ".join(receiver["event_types"] or ()),
             },
-            problem=problem,
+            problem=error and _problem(error),
+            bad_types=isinstance(error, ValueError),
         )
 
     async def find_receiver(endpoint_id: int, who: Caller) -> dict[str, Any] | None:
@@ -482,7 +486,7 @@ def dashboard(
                 endpoint_id, who.customer, url=form.get("url", ""), event_types=_types(form)
             )
         except (UnsafeTarget, ValueError) as e:
-            return await receiver_page(request, endpoint_id, who, 422, form, _problem(e))
+            return await receiver_page(request, endpoint_id, who, 422, form, e)
         return done(endpoint_id)
 
     @router.post("/endpoints/{endpoint_id}/{action}")

@@ -5,7 +5,7 @@
   <label class="hidden" for="find">Find an event by its id</label>
   <input id="find" name="id" placeholder="Find an event: evt_…" autocomplete="off" spellcheck="false">
 </form>
-<button class="quiet" id="pause" type="button" hidden>Pause</button>
+<button class="quiet" id="freeze" type="button" hidden>Freeze</button>
 {% endblock %}
 {% block main %}
 {% if operator and scope %}<p class="only stage">You see only <strong>{{ scope }}</strong>. <a href="/live">Show all customers</a></p>{% endif %}

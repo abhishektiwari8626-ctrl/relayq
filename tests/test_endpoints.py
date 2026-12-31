@@ -5,6 +5,7 @@ And what relayq does on its own: report deliveries that gave up, and delete old 
 
 import asyncio
 import json
+import re
 
 import psycopg
 import pytest
@@ -447,6 +448,8 @@ async def test_settings_are_saved_or_explained(browser, conn):
     for form in (f"url={URL}&event_types=what?", "url=nonsense&event_types=", "url="):
         refused = await browser.post(path, content=form)
         assert (refused.status_code, 'role="alert"' in refused.text) == (422, True), form
+        wrong = "event_types" if "what" in form else "url"  # where the cursor waits
+        assert re.search(rf'<input id="{wrong}"[^>]*autofocus', refused.text)
     assert await store.get_endpoint(conn, endpoint.id, None) == now
 
     await browser.post(path, content=f"url={URL}&event_types=")

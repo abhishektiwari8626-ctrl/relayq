@@ -7,7 +7,7 @@ const POLL = 1_000;
 const box = document.getElementById("track");
 const handover = document.getElementById("handover");
 const stale = document.getElementById("stale");
-const pause = document.getElementById("pause");
+const freeze = document.getElementById("freeze");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 
@@ -68,7 +68,7 @@ async function poll() {
     if (answer.status === 401) return location.assign("/login");
     if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
     const fresh = await answer.json();
-    if (paused) return;
+    if (still) return;
     data = fresh;
     clock = data.now - performance.now();
     frozen = 0;
@@ -83,12 +83,13 @@ async function poll() {
   }
 }
 
-let paused = false;
-pause.hidden = false;
-pause.addEventListener("click", () => {
-  paused = !paused;
-  pause.textContent = paused ? "Resume" : "Pause";
-  if (paused && data) frozen = performance.now() + clock;
+// Only the picture. Pausing deliveries is something else, on the page of a receiver.
+let still = false;
+freeze.hidden = false;
+freeze.addEventListener("click", () => {
+  still = !still;
+  freeze.textContent = still ? "Unfreeze" : "Freeze";
+  if (still && data) frozen = performance.now() + clock;
   else poll();
 });
 
@@ -118,7 +119,7 @@ if (box) {
 }
 
 (async function loop() {
-  if (!paused && !document.hidden) await poll();
+  if (!still && !document.hidden) await poll();
   setTimeout(loop, POLL);
 })();
 requestAnimationFrame(frame);
