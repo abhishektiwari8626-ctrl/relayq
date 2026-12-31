@@ -351,6 +351,85 @@ async def test_worker_never_claims_more_than_it_can_start(conn, dsn):
     assert most_active == 3
 
 
+async def test_receivers_that_hang_cannot_take_the_slots_of_the_others(conn, dsn):
+    hanging, most_hanging, done = 0, 0, []
+
+    async def handler(job):
+        nonlocal hanging, most_hanging
+        if job.lane == "healthy":
+            done.append(job.id)
+            return
+        hanging += 1
+        most_hanging = max(most_hanging, hanging)
+        try:
+            await asyncio.sleep(60)
+        finally:
+            hanging -= 1
+
+    async def all_done():
+        return len(done) == 21
+
+    # From an earlier worker, everybody knows that this one is quick.
+    first = await queue.enqueue(conn, "k", lane="healthy")
+    async with running_worker(dsn, {"k": handler}):
+        await reaches(conn, first, "succeeded")
+    for n in range(100):
+        await queue.enqueue(conn, "k", lane=f"hangs-{n % 10}")
+    async with running_worker(dsn, {"k": handler}, concurrency=8, lane_limit=2):
+
+        async def half_is_taken():
+            return hanging == 4
+
+        await eventually(half_is_taken)
+        begin = time.monotonic()
+        for _ in range(20):
+            await queue.enqueue(conn, "k", lane="healthy")
+        await eventually(all_done)
+        assert time.monotonic() - begin < 5
+        assert most_hanging == 4
+
+
+async def test_one_lane_gets_a_quarter_of_the_slots(conn, dsn):
+    gate = asyncio.Event()
+
+    async def handler(job):
+        await gate.wait()
+
+    for _ in range(10):
+        await queue.enqueue(conn, "k", lane="a")
+
+    async def count():
+        [row] = await fetch(conn, "SELECT count(*) AS n FROM jobs WHERE state = 'running'")
+        return row["n"]
+
+    async with running_worker(dsn, {"k": handler}, concurrency=8):
+        await eventually(count)
+        await asyncio.sleep(1.2)  # longer than any idle poll: time to overclaim
+        assert await count() == 2
+        gate.set()
+
+
+async def test_a_lane_counts_as_quick_until_a_job_is_slow_or_fails(conn, dsn, monkeypatch):
+    monkeypatch.setattr("relayq.queue.worker.QUICK", 0.3)
+
+    async def handler(job):
+        await asyncio.sleep(job.payload["seconds"])
+        if job.payload["fails"]:
+            raise Failure("no")
+
+    async with running_worker(dsn, {"k": handler}) as worker:
+        for seconds, fails, quick in ((0, False, True), (0.5, False, False), (0, True, False)):
+            payload = {"seconds": seconds, "fails": fails}
+            job = await queue.enqueue(conn, "k", payload, lane="a", max_attempts=1)
+            await reaches(conn, job, "dead" if fails else "succeeded")
+
+            async def forgotten():
+                return not worker._held
+
+            await eventually(forgotten)
+            assert ("a" in worker._lanes()["quick"]) is quick
+
+
 async def test_a_bug_in_the_worker_is_not_hidden(empty_database):
     # No tables: retrying forever would look like a healthy, idle worker.
     worker = Worker(empty_database, {}, Settings())
@@ -363,9 +442,14 @@ def test_settings_come_from_the_environment():
     assert Settings.from_env({}) == Settings(lease_seconds=30, concurrency=20, shutdown_grace=20)
     env = {"LEASE_SECONDS": "1.5", "CONCURRENCY": "4", "SHUTDOWN_GRACE": "0"}
     assert Settings.from_env(env) == Settings(lease_seconds=1.5, concurrency=4, shutdown_grace=0)
+    assert Settings.from_env({}).lane_limit == 5
+    assert Settings.from_env({"CONCURRENCY": "2"}).lane_limit == 1
+    assert Settings.from_env({"LANE_LIMIT": "9"}).lane_limit == 9
 
 
-@pytest.mark.parametrize("bad", [{"lease_seconds": 0}, {"concurrency": 0}, {"shutdown_grace": -1}])
+@pytest.mark.parametrize(
+    "bad", [{"lease_seconds": 0}, {"concurrency": 0}, {"shutdown_grace": -1}, {"lane_limit": 0}]
+)
 def test_settings_that_cannot_work_are_refused(bad):
     with pytest.raises(ValueError, match=next(iter(bad))):
         Settings(**bad)

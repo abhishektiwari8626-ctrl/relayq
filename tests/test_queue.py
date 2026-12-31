@@ -359,3 +359,156 @@ async def test_claim_and_reap_skip_locked_jobs_instead_of_waiting(conn, dsn):
 
     assert [job.id for job in claimed] == [ready_free]
     assert [job_id for job_id, _ in reaped] == [expired_free]
+
+
+# --- Lanes -----------------------------------------------------------------
+
+
+async def fill(conn, **lanes):
+    """So many jobs in each lane, one lane after the other."""
+    for lane, number in lanes.items():
+        for _ in range(number):
+            await queue.enqueue(conn, "k", lane=lane)
+
+
+async def claimed_lanes(conn, limit=100, **options):
+    jobs = await queue.claim(conn, worker="A", limit=limit, lease_seconds=LEASE, **options)
+    return sorted(job.lane for job in jobs)
+
+
+async def test_a_long_lane_leaves_room_for_the_others(conn):
+    await fill(conn, a=50, b=2, c=1)
+
+    assert await claimed_lanes(conn, limit=10, lane_limit=5) == [*"aaaaa", "b", "b", "c"]
+
+
+async def test_a_busy_lane_gets_only_the_room_that_is_left(conn):
+    await fill(conn, a=9, b=9, c=9)
+
+    busy = {"a": 3, "b": 2, "unknown": 1}
+    assert await claimed_lanes(conn, lane_limit=3, busy=busy) == [*"bccc"]
+
+
+async def test_unproven_lanes_share_a_part_and_quick_ones_get_the_rest(conn):
+    await fill(conn, a=5, b=5, c=5, q=5, r=5)
+    options = {"limit": 10, "lane_limit": 5, "quick": ["q", "r"], "unproven": 4}
+
+    lanes = await claimed_lanes(conn, **options)
+    assert len(lanes) == 10
+    assert len([lane for lane in lanes if lane in "abc"]) == 4
+
+
+async def test_among_unproven_lanes_the_one_with_nothing_running_is_first(conn):
+    await fill(conn, hangs=5, new=1)
+
+    options = {"lane_limit": 5, "busy": {"hangs": 4}, "unproven": 1}
+    assert await claimed_lanes(conn, **options) == ["new"]
+
+
+async def test_quick_lanes_are_those_whose_latest_job_was_quick_and_worked(conn):
+    await fill(conn, good=2, slow=2, failed=1, running=1)
+    for job in await queue.claim(conn, worker="A", limit=9, lease_seconds=LEASE):
+        if job.lane == "failed":
+            await queue.fail(conn, job.id, job.fence, error="x", delay=0)
+        elif job.lane != "running":
+            await queue.complete(conn, job.id, job.fence)
+    await conn.execute(
+        "UPDATE job_attempts SET started_at = now() - interval '5 s', finished_at = now()"
+        " WHERE job_id = (SELECT max(id) FROM jobs WHERE lane = 'slow')"
+    )
+
+    assert await queue.quick_lanes(conn, seconds=2, attempts=100) == ["good"]
+
+
+async def test_jobs_without_a_lane_are_only_bound_by_the_total(conn):
+    for _ in range(9):
+        await queue.enqueue(conn, "k")
+
+    assert len(await claimed_lanes(conn, limit=7, lane_limit=2)) == 7
+
+
+async def test_the_quick_lane_that_has_waited_longest_is_first(conn):
+    for lane, minutes in (("a", 1), ("b", 3), ("c", 2)):
+        run_at = datetime.now(UTC) - timedelta(minutes=minutes)
+        await queue.enqueue(conn, "k", lane=lane, run_at=run_at)
+
+    order = []
+    for _ in range(3):
+        order += await claimed_lanes(conn, limit=1, quick=["a", "b", "c"])
+    assert order == ["b", "c", "a"]
+
+
+async def test_a_lane_whose_jobs_are_not_due_is_passed_over(conn):
+    await queue.enqueue(conn, "k", lane="a", run_at=datetime.now(UTC) + timedelta(hours=1))
+    await fill(conn, b=1)
+
+    assert await claimed_lanes(conn) == ["b"]
+
+
+async def test_a_paused_lane_waits_and_loses_nothing(conn):
+    await fill(conn, a=3, b=1)
+    await queue.pause(conn, "a")
+    await queue.pause(conn, "a")  # twice is fine
+
+    assert await claimed_lanes(conn) == ["b"]
+    await queue.resume(conn, "a")
+    assert await claimed_lanes(conn) == ["a", "a", "a"]
+
+
+async def test_replaying_a_lane_touches_only_its_dead_jobs(conn):
+    await fill(conn, a=3, b=1)
+    for job in await queue.claim(conn, worker="A", limit=9, lease_seconds=LEASE):
+        await queue.fail(conn, job.id, job.fence, error="x", delay=0, permanent=True)
+    await fill(conn, a=1)
+
+    assert await queue.replay_lane(conn, "a") == 3
+    rows = await fetch(conn, "SELECT lane, state, attempt FROM jobs ORDER BY id")
+    assert [(r["lane"], r["state"], r["attempt"]) for r in rows] == [
+        *[("a", "ready", 0)] * 3,
+        ("b", "dead", 1),
+        ("a", "ready", 0),
+    ]
+
+
+async def test_cancelling_a_lane_leaves_running_jobs_and_other_lanes_alone(conn):
+    await fill(conn, a=3, b=1)
+    [running] = await queue.claim(
+        conn, worker="A", limit=1, lease_seconds=LEASE, quick=["a"], unproven=0
+    )
+
+    assert await queue.cancel_lane(conn, "a") == 2
+    rows = await fetch(conn, "SELECT lane, state FROM jobs ORDER BY id")
+    assert [r["state"] for r in rows] == ["running", "cancelled", "cancelled", "ready"]
+    assert await queue.complete(conn, running.id, running.fence)
+
+
+def test_simultaneous_claims_from_many_lanes_never_share_a_job(dsn):
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO jobs (kind, lane) SELECT 'k', 'lane' || n % 40"
+            " FROM generate_series(1, 2000) n"
+        )
+    claimed = []
+
+    async def claim_until_empty(name):
+        async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn:
+            while jobs := await queue.claim(
+                conn, worker=name, limit=7, lease_seconds=LEASE, lane_limit=2
+            ):
+                claimed.extend(job.id for job in jobs)
+            # Another worker may have held the last rows for a moment.
+            while (
+                await (
+                    await conn.execute("SELECT count(*) FROM jobs WHERE state = 'ready'")
+                ).fetchone()
+            )[0]:
+                jobs = await queue.claim(conn, worker=name, limit=7, lease_seconds=LEASE)
+                claimed.extend(job.id for job in jobs)
+
+    def thread(n):
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            runner.run(claim_until_empty(f"w{n}"))
+
+    with ThreadPoolExecutor(12) as threads:
+        list(threads.map(thread, range(12)))
+    assert sorted(claimed) == list(range(1, 2001))

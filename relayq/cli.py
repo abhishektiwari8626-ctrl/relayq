@@ -21,6 +21,7 @@ MIGRATIONS = [
     ("queue-001", resources.files("relayq.queue") / "schema.sql"),
     ("webhooks-001", resources.files("relayq.webhooks") / "schema.sql"),
     ("api-001", resources.files("relayq.api") / "schema.sql"),
+    ("queue-002", resources.files("relayq.queue") / "002_lanes.sql"),
 ]
 
 # Any fixed number works, as long as every copy of this program uses the same one.
