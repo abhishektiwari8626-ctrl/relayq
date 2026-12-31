@@ -246,6 +246,23 @@ async def test_failed_job_is_retried_later_with_its_error_recorded(conn, dsn, ki
         await reaches(conn, await queue.enqueue(conn, "ok"), "succeeded")
 
 
+async def test_retry_delay_can_be_replaced(conn, dsn):
+    asked = []
+
+    def no_delay(attempt):
+        asked.append(attempt)
+        return 0
+
+    job_id = await queue.enqueue(conn, "raises", max_attempts=3)
+    worker = Worker(dsn, {"raises": raises}, Settings(shutdown_grace=0), retry_delay=no_delay)
+    task = asyncio.create_task(worker.run())
+    await reaches(conn, job_id, "dead")
+    worker.stop()
+    await asyncio.wait_for(task, 20)
+
+    assert asked == [1, 2, 3]
+
+
 async def test_job_that_fails_while_being_shut_down_is_released(conn, dsn):
     started = asyncio.Event()
 
