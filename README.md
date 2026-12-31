@@ -8,7 +8,7 @@ The full plan is in [SPEC.md](SPEC.md).
 *A real recording, made by `uv run python -m chaos.record`: the first worker is killed, its
 leases run out, and another worker finishes its two jobs.*
 
-**Status: Phase 6 of 8.** Everything needed to run it on AWS is in [deploy/](deploy/README.md),
+**Status: Phase 7 of 8.** Everything needed to run it on AWS is in [deploy/](deploy/README.md),
 but it has not been deployed yet.
 
 ## See it work
@@ -100,6 +100,7 @@ The API reports what the database knows:
 | `jobs_total{state}` | Jobs by state |
 | `attempts_total{outcome}` | Finished attempts |
 | `dead_tuples{table}` | Old row versions that VACUUM has not removed |
+| `oldest_transaction_age_seconds` | How long the oldest open transaction has kept VACUUM from cleaning up |
 
 Each worker reports what only it can measure, if you set `METRICS_PORT`:
 `claim_duration_seconds`, `delivery_duration_seconds`, `reaped_total` and
@@ -152,6 +153,38 @@ too. `synchronous_commit = off` failed in 2 of 3 runs: it is only noticed if a c
 comes within milliseconds of a commit.
 
 On Windows, workers are frozen by suspending the process, because there is no `SIGSTOP`.
+
+## How one forgotten transaction slows everything down
+
+![With one transaction left open, claiming a job takes longer every second and dead rows pile up. With a timeout, both recover after ten seconds.](docs/slowdown.svg)
+
+PostgreSQL does not overwrite a row when it changes. It writes a new version, and `VACUUM`
+removes the old one later. It may only do that when no open transaction could still want to
+see it. So if someone opens a transaction anywhere in the database and forgets it, the old
+versions of every job stay, and each claim has to step over more of them. Nothing fails. The
+queue only gets slower, until it cannot keep up.
+
+| 800 jobs per second for one minute, 4 consumers | Median claim, first 10 s | Median claim, last 10 s | Most dead rows | Jobs waiting at the end |
+|---|---|---|---|---|
+| Healthy | 0.3 ms | 0.3 ms | 6,430 | 1 |
+| One transaction left open | 0.8 ms | 5.9 ms | 90,549 | 2,686 |
+| Left open, 10 s timeout | 0.5 ms | 0.3 ms | 13,622 | 1 |
+| Left open on a replica | 0.3 ms | 0.3 ms | 6,434 | 4 |
+| On a replica with feedback | 0.8 ms | 6.0 ms | 89,760 | 2,828 |
+
+What protects this queue:
+
+- **`idle_in_transaction_session_timeout`** ends a transaction that does nothing for 60
+  seconds, both in `docker-compose.yml` and on AWS. It does not stop a long query that is
+  still running.
+- **`oldest_transaction_age_seconds`** in `/metrics` shows such a query as well.
+- **Long reports belong on a replica,** with `hot_standby_feedback` off. Switched on, the
+  replica asks the main server to keep the old rows, and the problem is back.
+
+Measured with `uv run python -m experiments.bloat` on Linux (Docker Desktop, PostgreSQL 16),
+one run each. Two settings differ from a real server: `synchronous_commit` is off, because
+waiting for a laptop's disk hid the effect, and autovacuum looks every 5 seconds instead of
+every minute, because the run is short. [All the numbers](experiments/bloat.csv).
 
 ## Run the tests
 
