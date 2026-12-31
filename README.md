@@ -42,10 +42,11 @@ full results and how to repeat them](docs/chaos.md).
 
 ```mermaid
 flowchart TB
-    app[Your application] -- "the API saves event and jobs together" --> db[(PostgreSQL)]
-    db -- "claim: a lease and a fence" --> w[Workers]
-    w -- "renew the lease, save the result" --> db
-    db --> dash[Dashboard and metrics]
+    app[Your application] -- "one event" --> api[API]
+    api -- "event + jobs" --> db[(PostgreSQL)]
+    db -- "lease + fence" --> w[Workers]
+    w -- "result" --> db
+    db --> dash[Dashboard]
     w -- "signed webhook" --> r[Receivers]
 ```
 
