@@ -72,6 +72,7 @@ def create_app(
     *,
     allow_insecure: bool = False,
     public_dashboard: bool = False,
+    public_metrics: bool = True,
     db_timeout: float = 5,
 ) -> FastAPI:
     pool = make_pool(dsn, max_size=10, timeout=db_timeout)
@@ -126,7 +127,7 @@ def create_app(
             await conn.execute("SELECT 1")
         return {"status": "ok"}
 
-    @app.get("/metrics")
+    @app.get("/metrics", dependencies=[] if public_metrics else [Depends(operator)])
     async def show_metrics() -> Response:
         async with pool.connection() as conn:
             return Response(await metrics(conn), media_type="text/plain; version=0.0.4")

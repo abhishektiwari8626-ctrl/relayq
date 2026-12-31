@@ -1,0 +1,17 @@
+# Free hosting: the website and one worker in one process. See docs/free-hosting.md.
+services:
+  - type: web
+    name: relayq
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        sync: false  # Render asks for it. It must never be written here.
+      - key: API_KEY
+        generateValue: true
+      # Only Render's proxy can reach the port, and it says that the visitor used HTTPS.
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"

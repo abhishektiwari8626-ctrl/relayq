@@ -385,12 +385,16 @@ class Worker:
 
 async def serve(worker: Worker) -> None:
     """Run the worker until SIGTERM or Ctrl+C, then shut it down cleanly."""
+    stop_on_signals(worker)
+    await worker.run()
+
+
+def stop_on_signals(worker: Worker) -> None:
     loop = asyncio.get_running_loop()
     # signal.signal and not loop.add_signal_handler, which Windows lacks.
     for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), lambda *_: loop.call_soon_threadsafe(worker.stop))
-    await worker.run()
 
 
 def run(

@@ -10,11 +10,12 @@ import pytest
 from prometheus_client import REGISTRY
 from prometheus_client.parser import text_string_to_metric_families
 from support import HttpServer, answer, eventually
-from test_api import api
+from test_api import KEY, api
 from test_deliver import Webhooks
 from test_worker import running_worker
 
 from relayq.queue import queue
+from relayq.webhooks import store
 
 
 def samples(text):
@@ -50,6 +51,16 @@ async def test_api_reports_the_state_of_the_queue_without_a_key(dsn, conn):
     assert found["oldest_ready_age_seconds",] == pytest.approx(40, abs=5)
     assert only_later["oldest_ready_age_seconds",] == 0
     assert ("dead_tuples", "jobs") in found
+
+
+async def test_private_metrics_are_for_the_operator_only(dsn, conn):
+    customer_key = await store.create_customer(conn, "acme", "Acme Inc.")
+    status = {}
+    for who, key in {"stranger": None, "customer": customer_key, "operator": KEY}.items():
+        async with api(dsn, key=key, public_metrics=False) as client:
+            status[who] = (await client.get("/metrics")).status_code
+
+    assert status == {"stranger": 401, "customer": 403, "operator": 200}
 
 
 async def test_a_forgotten_transaction_shows_up(dsn, conn):
