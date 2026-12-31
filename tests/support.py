@@ -1,12 +1,14 @@
 """Helpers for tests that need real worker processes."""
 
 import asyncio
+import contextlib
 import os
 import signal
 import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
@@ -22,12 +24,65 @@ async def eventually(check):
     return value
 
 
-class WorkerProcess:
-    def __init__(self, dsn, **settings):
+@dataclass
+class Request:
+    line: str
+    headers: dict[str, str]
+    body: bytes
+
+
+def answer(status, *headers, body=b""):
+    lines = [f"HTTP/1.1 {status} X", f"content-length: {len(body)}", *headers, "", ""]
+    return "\r\n".join(lines).encode() + body
+
+
+class HttpServer:
+    """A customer's server. Gives the listed answers in order and repeats the last one.
+
+    An answer is the raw bytes to send, or None to never answer.
+    """
+
+    def __init__(self, *answers, ssl=None):
+        self.requests: list[Request] = []
+        self.connections = 0
+        self._answers = list(answers)
+        self._ssl = ssl
+
+    async def __aenter__(self):
+        self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0, ssl=self._ssl)
+        self.port = self._server.sockets[0].getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}/hook"
+        return self
+
+    async def __aexit__(self, *_):
+        self._server.close()
+
+    async def _serve(self, reader, writer):
+        self.connections += 1
+        with contextlib.suppress(asyncio.IncompleteReadError, ConnectionError):
+            while True:
+                head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
+                line, *rest = head.split("\r\n")[:-2]
+                headers = {k.lower(): v.strip() for k, _, v in (h.partition(":") for h in rest)}
+                body = await reader.readexactly(int(headers.get("content-length", 0)))
+                self.requests.append(Request(line, headers, body))
+                reply = self._answers.pop(0) if len(self._answers) > 1 else self._answers[0]
+                if reply is None:
+                    await reader.read()  # until the other side gives up
+                    break
+                writer.write(reply)
+                await writer.drain()
+        writer.close()
+
+
+class Process:
+    """A Python program that runs until it is told to stop."""
+
+    def __init__(self, *arguments, env):
         self.lines = []
         self._process = subprocess.Popen(
-            [sys.executable, Path(__file__).with_name("worker_process.py")],
-            env=os.environ | {"DATABASE_URL": dsn} | {k: str(v) for k, v in settings.items()},
+            [sys.executable, *arguments],
+            env=os.environ | {k: str(v) for k, v in env.items()},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -46,11 +101,12 @@ class WorkerProcess:
 
         async def check():
             dead = self.exit_code is not None  # look before reading the last lines
-            if any(line.startswith(start) for line in self.lines):
-                return True
+            for line in self.lines:
+                if line.startswith(start):
+                    return line
             assert not dead, f"worker exited with {self.exit_code} before saying {start!r}"
 
-        await eventually(check)
+        return await eventually(check)
 
     @property
     def exit_code(self):
@@ -73,4 +129,10 @@ class WorkerProcess:
         self._process.wait()
         self._reader.join(5)
         self._process.stdout.close()
-        print("--- worker output", *self.lines, sep="\n")  # pytest shows it if the test failed
+        print("--- process output", *self.lines, sep="\n")  # pytest shows it if the test failed
+
+
+def worker_process(dsn, **settings):
+    """What to pass to Process for the worker with the test handlers."""
+    program = Path(__file__).with_name("worker_process.py")
+    return [program], {"DATABASE_URL": dsn} | settings

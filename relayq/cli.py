@@ -10,6 +10,7 @@ import psycopg
 # never edited again; a schema change is a new file at the end of this list.
 MIGRATIONS = [
     ("queue-001", resources.files("relayq.queue") / "schema.sql"),
+    ("webhooks-001", resources.files("relayq.webhooks") / "schema.sql"),
 ]
 
 # Any fixed number works, as long as every copy of this program uses the same one.
