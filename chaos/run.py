@@ -128,7 +128,7 @@ class Fleet:
 
     async def freeze_one(self, seconds: float) -> bool:
         """Freeze a worker past its lease. True if it woke up holding lost jobs."""
-        while len(awake := [w for w in self.workers if not w.frozen]) <= 2:
+        while len(awake := [w for w in self.workers if not w.frozen]) <= 2:  # noqa: ASYNC110
             await asyncio.sleep(0.1)  # somebody has to be left to do the work
         # The one running longest: a worker that is still starting holds no jobs.
         worker = min(awake, key=lambda w: w.log.name)
