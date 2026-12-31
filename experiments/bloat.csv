@@ -1,0 +1,301 @@
+run,second,median_claim_ms,dead_rows,jobs_waiting
+Healthy,1,0.373,1,2
+Healthy,2,0.357,1619,2
+Healthy,3,0.331,3221,0
+Healthy,4,0.346,4823,3
+Healthy,5,0.343,0,4
+Healthy,6,0.342,1608,0
+Healthy,7,0.332,3210,3
+Healthy,8,0.345,4813,2
+Healthy,9,0.359,6420,1
+Healthy,10,0.347,10,2
+Healthy,11,0.348,1614,1
+Healthy,12,0.358,3215,1
+Healthy,13,0.338,4825,2
+Healthy,14,0.339,6423,2
+Healthy,15,0.334,0,0
+Healthy,16,0.332,1604,0
+Healthy,17,0.324,3216,2
+Healthy,18,0.337,4815,2
+Healthy,19,0.333,6422,2
+Healthy,20,0.341,10,0
+Healthy,21,0.337,1620,0
+Healthy,22,0.35,3225,1
+Healthy,23,0.338,4827,1
+Healthy,24,0.337,6429,2
+Healthy,25,0.334,1,3
+Healthy,26,0.337,1604,2
+Healthy,27,0.343,3207,1
+Healthy,28,0.326,4812,4
+Healthy,29,0.326,6414,2
+Healthy,30,0.35,12,3
+Healthy,31,0.327,1616,0
+Healthy,32,0.347,3217,0
+Healthy,33,0.335,4821,1
+Healthy,34,0.344,6425,3
+Healthy,35,0.332,9,2
+Healthy,36,0.352,1618,0
+Healthy,37,0.324,3215,3
+Healthy,38,0.322,4817,4
+Healthy,39,0.332,6422,4
+Healthy,40,0.339,10,0
+Healthy,41,0.326,1614,0
+Healthy,42,0.349,3223,3
+Healthy,43,0.326,4823,3
+Healthy,44,0.353,6424,1
+Healthy,45,0.337,10,2
+Healthy,46,0.336,1614,0
+Healthy,47,0.339,3220,3
+Healthy,48,0.331,4825,1
+Healthy,49,0.327,6424,0
+Healthy,50,0.34,12,0
+Healthy,51,0.33,1620,3
+Healthy,52,0.353,3221,2
+Healthy,53,0.321,4826,2
+Healthy,54,0.345,6430,1
+Healthy,55,0.337,8,3
+Healthy,56,0.338,1614,0
+Healthy,57,0.332,3215,3
+Healthy,58,0.334,4824,0
+Healthy,59,0.338,6426,1
+Healthy,60,0.344,8,1
+One transaction left open,1,0.407,1,2
+One transaction left open,2,0.478,1608,3
+One transaction left open,3,0.549,3212,0
+One transaction left open,4,0.626,4816,0
+One transaction left open,5,0.711,7062,2
+One transaction left open,6,0.792,8665,4
+One transaction left open,7,0.855,10266,3
+One transaction left open,8,0.97,11873,1
+One transaction left open,9,1.001,13474,0
+One transaction left open,10,1.088,15062,0
+One transaction left open,11,1.139,16664,0
+One transaction left open,12,1.239,18277,0
+One transaction left open,13,1.302,19877,1
+One transaction left open,14,1.409,21477,1
+One transaction left open,15,1.507,23069,1
+One transaction left open,16,1.586,24671,0
+One transaction left open,17,1.671,26278,2
+One transaction left open,18,1.84,27878,1
+One transaction left open,19,1.83,29482,2
+One transaction left open,20,1.974,31227,1
+One transaction left open,21,2.02,32827,1
+One transaction left open,22,2.116,34430,0
+One transaction left open,23,2.201,36042,1
+One transaction left open,24,2.278,37644,1
+One transaction left open,25,2.407,39390,2
+One transaction left open,26,2.48,40989,2
+One transaction left open,27,2.556,42596,0
+One transaction left open,28,2.707,44201,1
+One transaction left open,29,2.737,45806,0
+One transaction left open,30,3.034,47395,2
+One transaction left open,31,3.037,49000,1
+One transaction left open,32,2.999,50601,1
+One transaction left open,33,3.092,52205,1
+One transaction left open,34,3.176,53811,2
+One transaction left open,35,3.394,55396,1
+One transaction left open,36,3.657,56996,1
+One transaction left open,37,3.784,58601,2
+One transaction left open,38,4.348,60205,26
+One transaction left open,39,4.298,61773,2
+One transaction left open,40,4.531,63380,29
+One transaction left open,41,4.717,64923,42
+One transaction left open,42,4.949,66491,94
+One transaction left open,43,4.926,67997,141
+One transaction left open,44,4.93,69500,195
+One transaction left open,45,5.137,70918,278
+One transaction left open,46,5.325,72352,372
+One transaction left open,47,5.428,73763,479
+One transaction left open,48,5.632,75146,642
+One transaction left open,49,5.439,76430,758
+One transaction left open,50,5.598,77840,904
+One transaction left open,51,5.695,79160,1046
+One transaction left open,52,5.562,80476,1188
+One transaction left open,53,5.855,81790,1349
+One transaction left open,54,5.906,83078,1512
+One transaction left open,55,6.017,84398,1700
+One transaction left open,56,5.934,85628,1874
+One transaction left open,57,5.919,86886,2047
+One transaction left open,58,6.324,88148,2278
+One transaction left open,59,5.955,89278,2463
+One transaction left open,60,6.425,90549,2686
+"Left open, 10 s timeout",1,0.393,1,4
+"Left open, 10 s timeout",2,0.479,1616,1
+"Left open, 10 s timeout",3,0.545,3223,0
+"Left open, 10 s timeout",4,0.653,4830,0
+"Left open, 10 s timeout",5,0.71,7212,1
+"Left open, 10 s timeout",6,0.808,8812,3
+"Left open, 10 s timeout",7,0.887,10412,1
+"Left open, 10 s timeout",8,0.394,12020,2
+"Left open, 10 s timeout",9,0.352,13622,1
+"Left open, 10 s timeout",10,0.346,8,3
+"Left open, 10 s timeout",11,0.336,1616,3
+"Left open, 10 s timeout",12,0.335,3217,4
+"Left open, 10 s timeout",13,0.336,4819,3
+"Left open, 10 s timeout",14,0.351,6422,2
+"Left open, 10 s timeout",15,0.34,0,1
+"Left open, 10 s timeout",16,0.34,1604,2
+"Left open, 10 s timeout",17,0.334,3213,3
+"Left open, 10 s timeout",18,0.34,4813,1
+"Left open, 10 s timeout",19,0.328,6413,4
+"Left open, 10 s timeout",20,0.333,10,1
+"Left open, 10 s timeout",21,0.352,1615,3
+"Left open, 10 s timeout",22,0.332,3215,2
+"Left open, 10 s timeout",23,0.331,4824,3
+"Left open, 10 s timeout",24,0.355,6426,0
+"Left open, 10 s timeout",25,0.34,12,1
+"Left open, 10 s timeout",26,0.354,1620,1
+"Left open, 10 s timeout",27,0.345,3220,0
+"Left open, 10 s timeout",28,0.347,4819,1
+"Left open, 10 s timeout",29,0.338,6425,2
+"Left open, 10 s timeout",30,0.342,10,0
+"Left open, 10 s timeout",31,0.335,1611,1
+"Left open, 10 s timeout",32,0.337,3216,1
+"Left open, 10 s timeout",33,0.342,4817,1
+"Left open, 10 s timeout",34,0.347,6419,3
+"Left open, 10 s timeout",35,0.348,13,0
+"Left open, 10 s timeout",36,0.336,1620,0
+"Left open, 10 s timeout",37,0.331,3223,0
+"Left open, 10 s timeout",38,0.343,4827,2
+"Left open, 10 s timeout",39,0.336,6431,4
+"Left open, 10 s timeout",40,0.35,6,0
+"Left open, 10 s timeout",41,0.346,1618,2
+"Left open, 10 s timeout",42,0.328,3218,2
+"Left open, 10 s timeout",43,0.336,4820,2
+"Left open, 10 s timeout",44,0.355,6426,4
+"Left open, 10 s timeout",45,0.341,10,0
+"Left open, 10 s timeout",46,0.356,1608,2
+"Left open, 10 s timeout",47,0.342,3214,1
+"Left open, 10 s timeout",48,0.344,4815,1
+"Left open, 10 s timeout",49,0.342,6418,0
+"Left open, 10 s timeout",50,0.348,10,3
+"Left open, 10 s timeout",51,0.348,1610,3
+"Left open, 10 s timeout",52,0.337,3218,3
+"Left open, 10 s timeout",53,0.346,4820,1
+"Left open, 10 s timeout",54,0.352,6423,0
+"Left open, 10 s timeout",55,0.351,15,4
+"Left open, 10 s timeout",56,0.344,1621,2
+"Left open, 10 s timeout",57,0.332,3226,1
+"Left open, 10 s timeout",58,0.341,4830,1
+"Left open, 10 s timeout",59,0.334,6431,2
+"Left open, 10 s timeout",60,0.343,0,1
+Left open on a replica,1,0.353,4,0
+Left open on a replica,2,0.344,1614,0
+Left open on a replica,3,0.336,0,3
+Left open on a replica,4,0.339,1597,1
+Left open on a replica,5,0.343,3198,2
+Left open on a replica,6,0.352,4803,3
+Left open on a replica,7,0.331,6407,1
+Left open on a replica,8,0.362,0,0
+Left open on a replica,9,0.341,1602,1
+Left open on a replica,10,0.333,3210,4
+Left open on a replica,11,0.337,4807,1
+Left open on a replica,12,0.339,6414,3
+Left open on a replica,13,0.352,10,0
+Left open on a replica,14,0.333,1614,1
+Left open on a replica,15,0.352,3225,0
+Left open on a replica,16,0.347,4826,0
+Left open on a replica,17,0.342,6430,2
+Left open on a replica,18,0.366,10,1
+Left open on a replica,19,0.342,1614,0
+Left open on a replica,20,0.345,3216,3
+Left open on a replica,21,0.341,4816,2
+Left open on a replica,22,0.34,6418,0
+Left open on a replica,23,0.335,22,0
+Left open on a replica,24,0.33,1628,0
+Left open on a replica,25,0.326,3232,2
+Left open on a replica,26,0.323,4834,0
+Left open on a replica,27,0.332,6434,2
+Left open on a replica,28,0.354,10,2
+Left open on a replica,29,0.339,1608,1
+Left open on a replica,30,0.345,3213,1
+Left open on a replica,31,0.357,4816,3
+Left open on a replica,32,0.354,6421,0
+Left open on a replica,33,0.352,10,4
+Left open on a replica,34,0.339,1613,1
+Left open on a replica,35,0.332,3217,2
+Left open on a replica,36,0.339,4815,4
+Left open on a replica,37,0.338,6421,0
+Left open on a replica,38,0.354,8,0
+Left open on a replica,39,0.334,1610,2
+Left open on a replica,40,0.341,3218,0
+Left open on a replica,41,0.339,4825,3
+Left open on a replica,42,0.332,6426,4
+Left open on a replica,43,0.346,8,1
+Left open on a replica,44,0.338,1610,0
+Left open on a replica,45,0.342,3214,0
+Left open on a replica,46,0.337,4821,3
+Left open on a replica,47,0.334,6422,0
+Left open on a replica,48,0.354,12,0
+Left open on a replica,49,0.348,1618,0
+Left open on a replica,50,0.339,3216,1
+Left open on a replica,51,0.349,4817,0
+Left open on a replica,52,0.344,6425,1
+Left open on a replica,53,0.34,10,2
+Left open on a replica,54,0.333,1616,2
+Left open on a replica,55,0.356,3220,3
+Left open on a replica,56,0.344,4820,3
+Left open on a replica,57,0.334,6426,4
+Left open on a replica,58,0.353,12,0
+Left open on a replica,59,0.336,1616,0
+Left open on a replica,60,0.356,3218,4
+On a replica with feedback,1,0.386,1,1
+On a replica with feedback,2,0.508,1611,3
+On a replica with feedback,3,0.551,3584,2
+On a replica with feedback,4,0.632,5187,1
+On a replica with feedback,5,0.709,6790,1
+On a replica with feedback,6,0.805,8398,1
+On a replica with feedback,7,0.887,10001,2
+On a replica with feedback,8,0.954,11739,0
+On a replica with feedback,9,1.037,13340,1
+On a replica with feedback,10,1.1,14950,1
+On a replica with feedback,11,1.169,16557,0
+On a replica with feedback,12,1.308,18154,0
+On a replica with feedback,13,1.353,19746,0
+On a replica with feedback,14,1.449,21343,0
+On a replica with feedback,15,1.529,22951,1
+On a replica with feedback,16,1.616,24550,0
+On a replica with feedback,17,1.703,26156,1
+On a replica with feedback,18,1.85,27906,0
+On a replica with feedback,19,1.887,29503,0
+On a replica with feedback,20,1.966,31115,1
+On a replica with feedback,21,2.077,32713,2
+On a replica with feedback,22,2.22,34311,0
+On a replica with feedback,23,2.255,35910,0
+On a replica with feedback,24,2.408,37513,1
+On a replica with feedback,25,2.526,39124,0
+On a replica with feedback,26,2.707,40720,0
+On a replica with feedback,27,2.758,42326,1
+On a replica with feedback,28,2.74,43916,2
+On a replica with feedback,29,2.888,45516,1
+On a replica with feedback,30,2.897,47129,0
+On a replica with feedback,31,2.954,48722,1
+On a replica with feedback,32,3.414,50330,2
+On a replica with feedback,33,3.29,51920,2
+On a replica with feedback,34,3.394,53518,2
+On a replica with feedback,35,3.455,55126,0
+On a replica with feedback,36,3.582,56726,0
+On a replica with feedback,37,3.628,58330,1
+On a replica with feedback,38,3.988,59920,1
+On a replica with feedback,39,4.291,61532,4
+On a replica with feedback,40,4.433,63124,9
+On a replica with feedback,41,4.795,64715,33
+On a replica with feedback,42,4.959,66262,131
+On a replica with feedback,43,4.916,67638,184
+On a replica with feedback,44,5.109,69128,268
+On a replica with feedback,45,5.434,70554,385
+On a replica with feedback,46,5.362,71929,494
+On a replica with feedback,47,5.159,73310,584
+On a replica with feedback,48,5.339,74682,693
+On a replica with feedback,49,5.36,76065,810
+On a replica with feedback,50,5.541,77428,949
+On a replica with feedback,51,5.662,78754,1096
+On a replica with feedback,52,5.828,80056,1289
+On a replica with feedback,53,5.751,81197,1449
+On a replica with feedback,54,6.021,82481,1637
+On a replica with feedback,55,6.033,83713,1821
+On a replica with feedback,56,6.201,84946,2020
+On a replica with feedback,57,6.251,86151,2220
+On a replica with feedback,58,5.926,87326,2404
+On a replica with feedback,59,6.282,88582,2609
+On a replica with feedback,60,6.418,89760,2828

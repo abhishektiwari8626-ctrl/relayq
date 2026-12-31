@@ -32,7 +32,7 @@ async def check(
 ) -> list[Result]:
     """Compare what should have happened with what did.
 
-    `events` are the ids of all normal jobs and `received` is what the receiver took.
+    `events` are the ids that the sender was given, and `received` is what the receiver took.
     `accepted` holds the (job id, fence) of every completion that a worker was told
     had been accepted.
     """
@@ -42,15 +42,19 @@ async def check(
         return number
 
     cur = await conn.execute(
-        "SELECT dedupe_key FROM jobs WHERE kind = 'deliver' AND state = 'succeeded'"
+        "SELECT payload->>'event_id' FROM jobs WHERE kind = 'webhook' AND state = 'succeeded'"
     )
-    succeeded = {key for (key,) in await cur.fetchall()}
+    succeeded = {event for (event,) in await cur.fetchall()}
+    cur = await conn.execute("SELECT id FROM events")
+    stored = {event for (event,) in await cur.fetchall()}
     cur = await conn.execute("SELECT job_id, fence FROM job_attempts WHERE outcome = 'succeeded'")
     rightful = set(await cur.fetchall())
     # Compared with our own list of events, so a job that vanished counts as well.
     return [
         Result("Normal jobs not `succeeded`", len(events - succeeded), 0),
         Result("Normal jobs the receiver never got", len(events - received.keys()), 0),
+        # The sender repeats a request when it cannot know whether the commit worked.
+        Result("Events stored twice because a request was repeated", len(stored - events), 0),
         Result(
             "Jobs with more than one accepted completion",
             await count(
@@ -77,7 +81,7 @@ async def check(
         ),
         Result(
             "Harmful jobs that are `dead`",
-            await count("SELECT count(*) FROM jobs WHERE kind <> 'deliver' AND state = 'dead'"),
+            await count("SELECT count(*) FROM jobs WHERE kind <> 'webhook' AND state = 'dead'"),
             harmful_jobs,
         ),
     ]

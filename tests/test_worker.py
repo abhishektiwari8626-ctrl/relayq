@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 from support import eventually
 
 from relayq.queue import queue
-from relayq.queue.worker import Settings, Worker
+from relayq.queue.worker import Failure, Settings, Worker
 
 
 @contextlib.asynccontextmanager
@@ -244,6 +244,38 @@ async def test_failed_job_is_retried_later_with_its_error_recorded(conn, dsn, ki
         # The worker itself is fine.
         handlers["ok"] = lambda job: asyncio.sleep(0)
         await reaches(conn, await queue.enqueue(conn, "ok"), "succeeded")
+
+
+@pytest.mark.parametrize(
+    ("failure", "state", "low", "high"),
+    [
+        (Failure("said so"), "ready", 2.4, 5.1),  # the normal first backoff step
+        (Failure("said so", retry_after=1), "ready", 2.4, 5.1),  # never sooner than that
+        (Failure("said so", retry_after=600), "ready", 599, 601),
+        (Failure("said so", permanent=True), "dead", None, None),
+    ],
+)
+async def test_handler_decides_how_its_failure_is_recorded(conn, dsn, failure, state, low, high):
+    async def handler(job):
+        raise failure
+
+    job_id = await queue.enqueue(conn, "k")
+    async with running_worker(dsn, {"k": handler}):
+
+        async def failed():
+            row = await job_row(conn, job_id)
+            return row if row["last_error"] is not None else None
+
+        row = await eventually(failed)
+
+    assert (row["state"], row["last_error"]) == (state, "said so")
+    if state == "ready":
+        [wait] = await fetch(
+            conn,
+            "SELECT extract(epoch FROM j.run_at - a.finished_at)::float AS s"
+            " FROM jobs j JOIN job_attempts a ON a.job_id = j.id",
+        )
+        assert low < wait["s"] < high
 
 
 async def test_retry_delay_can_be_replaced(conn, dsn):

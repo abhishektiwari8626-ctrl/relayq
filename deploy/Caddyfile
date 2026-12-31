@@ -1,0 +1,14 @@
+{$DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security max-age=31536000
+
+	# Needs no key, so it stays inside.
+	@internal path /metrics /metrics/*
+	respond @internal 404
+
+	reverse_proxy api:8000 {
+		# While a deploy replaces the API, requests wait instead of failing.
+		lb_try_duration 30s
+		lb_try_interval 250ms
+	}
+}

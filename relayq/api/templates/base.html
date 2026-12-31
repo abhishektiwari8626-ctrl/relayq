@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}relayq{% endblock %}</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="wordmark" href="/">relayq</a>
+    {% block tools %}{% endblock %}
+    {% if signed_in %}
+    <form method="post" action="/logout"><button class="quiet">Sign out</button></form>
+    {% elif public %}
+    <a class="quiet" href="/login">Sign in</a>
+    {% endif %}
+  </header>
+  <main id="main">
+    {% block main %}{% endblock %}
+  </main>
+</body>
+</html>

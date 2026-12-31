@@ -1,0 +1,20 @@
+{% if attempts %}
+<div class="scroll">
+<table>
+  <thead><tr><th>Event</th><th>Receiver</th><th>Worker</th><th>Result</th><th class="number">Took</th></tr></thead>
+  <tbody>
+  {% for a in attempts %}
+  <tr>
+    <td>{% if a.event_id %}<a href="/events/{{ a.event_id }}">{{ a.type }}</a>{% else %}{{ a.type }}{% endif %}</td>
+    <td class="url" title="{{ a.url or '' }}">{{ (a.url or "none") | replace("https://", "") | replace("http://", "") }}</td>
+    <td>{{ a.worker | worker }}</td>
+    <td><span class="result {{ a.outcome or 'running' }}">{{ OUTCOMES[a.outcome] }}</span>{% if a.error %} <span class="why">{{ a.error | truncate(60) }}</span>{% endif %}</td>
+    <td class="number">{% if a.finished_at %}{{ (a.finished_at - a.started_at).total_seconds() | duration }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="empty">Nothing has been sent yet. Attempts show up here as soon as a worker picks up a job.</p>
+{% endif %}

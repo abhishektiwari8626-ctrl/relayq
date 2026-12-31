@@ -23,6 +23,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Self
 
+from prometheus_client import Counter, Histogram
 from psycopg import AsyncConnection, OperationalError
 
 from relayq.queue import queue
@@ -33,7 +34,29 @@ log = logging.getLogger(__name__)
 
 Handler = Callable[[Job], Awaitable[None]]
 
+CLAIM_SECONDS = Histogram(
+    "claim_duration_seconds",
+    "How long the database takes to hand out jobs",
+    buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1),
+)
+REAPED = Counter("reaped_total", "Jobs taken back from workers that stopped renewing their lease")
+STALE_WRITES = Counter(
+    "stale_writes_rejected_total", "Results refused because the job belonged to somebody else"
+)
+
 RECONNECT_PAUSE = 0.5  # seconds between tries while the database is down
+
+
+class Failure(Exception):
+    """Raise this in a handler to say how the failure should be recorded.
+
+    Any other exception works too. It is retried after the normal delay.
+    """
+
+    def __init__(self, message: str, *, permanent: bool = False, retry_after: float = 0) -> None:
+        super().__init__(message)
+        self.permanent = permanent  # do not try again
+        self.retry_after = retry_after  # wait at least this many seconds
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,9 +196,10 @@ class Worker:
             # Read the clock before asking. The database starts the lease later
             # than this, so we always give up before it does.
             asked = time.monotonic()
-            jobs = await queue.claim(
-                conn, worker=self.name, limit=limit, lease_seconds=self._settings.lease_seconds
-            )
+            with CLAIM_SECONDS.time():
+                jobs = await queue.claim(
+                    conn, worker=self.name, limit=limit, lease_seconds=self._settings.lease_seconds
+                )
         except OperationalError as e:
             # If the claim was saved and only the answer got lost, nobody runs
             # those jobs. The reaper returns them once their leases expire.
@@ -226,11 +250,15 @@ class Worker:
         elif held.released:
             await self._write(held, lambda conn: queue.release(conn, job.id, job.fence))
         else:
-            text, delay = _describe(error), self._retry_delay(job.attempt)
+            text, delay, permanent = _describe(error), self._retry_delay(job.attempt), False
+            if isinstance(error, Failure):
+                delay, permanent = max(delay, error.retry_after), error.permanent
             log.warning("job %s: attempt %s failed: %s", job.id, job.attempt, text)
             await self._write(
                 held,
-                lambda conn: queue.fail(conn, job.id, job.fence, error=text, delay=delay),
+                lambda conn: queue.fail(
+                    conn, job.id, job.fence, error=text, delay=delay, permanent=permanent
+                ),
             )
 
     async def _write(
@@ -242,6 +270,7 @@ class Worker:
                 # On a second try this may also mean that the first one was saved
                 # and only the answer got lost. Either way there is nothing to do.
                 if not await write(await self._db.connection()):
+                    STALE_WRITES.inc()
                     log.warning("job %s: lease lost, result refused", held.job.id)
                 return
             except OperationalError as e:
@@ -284,6 +313,7 @@ class Worker:
             pause = self._settings.lease_seconds / 2 * random.uniform(0.8, 1.2)
             try:
                 reaped = await queue.reap(await self._db.connection())
+                REAPED.inc(len(reaped))
                 for job_id, state in reaped:
                     log.warning("job %s: lease expired, now %s", job_id, state)
                 if reaped:
@@ -304,6 +334,16 @@ class Worker:
             await asyncio.wait(list(self._held))
 
 
+async def serve(worker: Worker) -> None:
+    """Run the worker until SIGTERM or Ctrl+C, then shut it down cleanly."""
+    loop = asyncio.get_running_loop()
+    # signal.signal and not loop.add_signal_handler, which Windows lacks.
+    for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: loop.call_soon_threadsafe(worker.stop))
+    await worker.run()
+
+
 def run(
     dsn: str,
     handlers: Mapping[str, Handler],
@@ -311,22 +351,13 @@ def run(
     *,
     retry_delay: Callable[[int], float] = backoff,
 ) -> None:
-    """Run a worker until SIGTERM or Ctrl+C, then shut down cleanly.
+    """serve() for programs that have no event loop of their own.
 
     `retry_delay` turns the number of the failed attempt into seconds to wait.
     """
 
     async def main() -> None:
-        worker = Worker(dsn, handlers, settings, retry_delay=retry_delay)
-        loop = asyncio.get_running_loop()
-        # signal.signal and not loop.add_signal_handler, which Windows lacks.
-        for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
-            if hasattr(signal, name):
-                signal.signal(
-                    getattr(signal, name),
-                    lambda *_: loop.call_soon_threadsafe(worker.stop),
-                )
-        await worker.run()
+        await serve(Worker(dsn, handlers, settings, retry_delay=retry_delay))
 
     # psycopg's async mode does not support Windows' default event loop.
     with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
@@ -344,5 +375,5 @@ async def _wait(event: asyncio.Event, seconds: float | None) -> None:
 
 def _describe(error: BaseException) -> str:
     """The error as text that PostgreSQL can store (no NUL, no broken Unicode)."""
-    text = f"{type(error).__name__}: {error}"
+    text = str(error) if isinstance(error, Failure) else f"{type(error).__name__}: {error}"
     return text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")

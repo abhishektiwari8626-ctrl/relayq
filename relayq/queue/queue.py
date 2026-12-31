@@ -12,26 +12,18 @@ A falsy result means "this job is no longer yours": stop working on it, and do
 not retry the write.
 """
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from importlib import resources
 from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
+from relayq.sql import load_queries
 
-def _load_queries() -> dict[str, str]:
-    text = (resources.files(__package__) / "queries.sql").read_text(encoding="utf-8")
-    # Splits into ["", name, sql, name, sql, ...].
-    parts = re.split(r"^-- name: (\w+)\n", text, flags=re.MULTILINE)
-    return dict(zip(parts[1::2], parts[2::2], strict=True))
-
-
-_SQL = _load_queries()
+_SQL = load_queries(__package__)
 
 
 @dataclass(frozen=True, slots=True)

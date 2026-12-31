@@ -12,7 +12,7 @@ import psycopg
 import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-from support import WorkerProcess
+from support import Process, worker_process
 
 from chaos.postgres import CrashablePostgres
 from relayq.cli import migrate
@@ -43,7 +43,7 @@ def migrated_database():
 def dsn(migrated_database):
     """The shared test database, emptied before each test."""
     with psycopg.connect(migrated_database, autocommit=True) as conn:
-        conn.execute("TRUNCATE jobs, job_attempts RESTART IDENTITY")
+        conn.execute("TRUNCATE jobs, job_attempts, endpoints, events RESTART IDENTITY")
     return migrated_database
 
 
@@ -54,17 +54,26 @@ async def conn(dsn):
 
 
 @pytest.fixture
-def start_worker():
-    """Starts worker processes and makes sure none of them outlives the test."""
+def start_process():
+    """Starts Python processes and makes sure none of them outlives the test."""
     started = []
 
-    def start(dsn, **settings):
-        started.append(WorkerProcess(dsn, **settings))
+    def start(*arguments, env):
+        started.append(Process(*arguments, env=env))
         return started[-1]
 
     yield start
     for process in started:
         process.close()
+
+
+@pytest.fixture
+def start_worker(start_process):
+    def start(dsn, **settings):
+        arguments, env = worker_process(dsn, **settings)
+        return start_process(*arguments, env=env)
+
+    return start
 
 
 @pytest.fixture

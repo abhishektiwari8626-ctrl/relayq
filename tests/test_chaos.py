@@ -23,17 +23,21 @@ EVENTS = {"evt_1", "evt_2"}
 async def healthy(conn):
     """Two delivered jobs and one dead job of each harmful kind."""
     await conn.execute(
-        "INSERT INTO jobs (kind, dedupe_key, state, attempt, fence, finished_at) VALUES"
-        " ('deliver', 'evt_1', 'succeeded', 1, 1, now()),"
-        " ('deliver', 'evt_2', 'succeeded', 2, 2, now()),"
-        " ('always_fails', 'bad_1', 'dead', 1, 1, now()),"
-        " ('kills_worker', 'bad_2', 'dead', 1, 1, now())"
+        "INSERT INTO jobs (kind, payload, dedupe_key, state, attempt, fence, finished_at) VALUES"
+        " ('webhook', '{\"event_id\": \"evt_1\"}', 'evt_1:1', 'succeeded', 1, 1, now()),"
+        " ('webhook', '{\"event_id\": \"evt_2\"}', 'evt_2:1', 'succeeded', 2, 2, now()),"
+        " ('always_fails', '{}', 'bad_1', 'dead', 1, 1, now()),"
+        " ('kills_worker', '{}', 'bad_2', 'dead', 1, 1, now())"
     )
     await conn.execute(
         "INSERT INTO job_attempts (job_id, fence, worker, finished_at, outcome) VALUES"
         " (1, 1, 'A', now(), 'succeeded'),"
         " (2, 1, 'A', now(), 'lease_expired'), (2, 2, 'B', now(), 'succeeded'),"
         " (3, 1, 'A', now(), 'failed'), (4, 1, 'A', now(), 'lease_expired')"
+    )
+    await conn.execute(
+        "INSERT INTO events (id, type, payload_bytes, request_hash) VALUES"
+        " ('evt_1', 't', '', ''), ('evt_2', 't', '', '')"
     )
     return conn
 
@@ -76,6 +80,10 @@ async def test_healthy_result_passes_and_duplicates_are_allowed(healthy):
         (
             "UPDATE job_attempts SET outcome = NULL WHERE job_id = 2 AND fence = 1",
             {"Attempts left without an outcome": 1},
+        ),
+        (  # the sender was told evt_2 when it asked again
+            "INSERT INTO events (id, type, payload_bytes, request_hash) VALUES ('evt_3','t','','')",
+            {"Events stored twice because a request was repeated": 1},
         ),
         (
             "UPDATE jobs SET state = 'ready', finished_at = NULL WHERE id = 4",
