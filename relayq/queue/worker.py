@@ -115,10 +115,18 @@ class _Held:
 
 
 class Worker:
-    def __init__(self, dsn: str, handlers: Mapping[str, Handler], settings: Settings) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        handlers: Mapping[str, Handler],
+        settings: Settings,
+        *,
+        retry_delay: Callable[[int], float] = backoff,
+    ) -> None:
         self.name = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self._handlers = handlers
         self._settings = settings
+        self._retry_delay = retry_delay
         self._db = _Database(dsn)
         # Heartbeats get their own connection, so that they never wait in line
         # behind a slow query.
@@ -218,7 +226,7 @@ class Worker:
         elif held.released:
             await self._write(held, lambda conn: queue.release(conn, job.id, job.fence))
         else:
-            text, delay = _describe(error), backoff(job.attempt)
+            text, delay = _describe(error), self._retry_delay(job.attempt)
             log.warning("job %s: attempt %s failed: %s", job.id, job.attempt, text)
             await self._write(
                 held,
@@ -296,11 +304,20 @@ class Worker:
             await asyncio.wait(list(self._held))
 
 
-def run(dsn: str, handlers: Mapping[str, Handler], settings: Settings) -> None:
-    """Run a worker until SIGTERM or Ctrl+C, then shut down cleanly."""
+def run(
+    dsn: str,
+    handlers: Mapping[str, Handler],
+    settings: Settings,
+    *,
+    retry_delay: Callable[[int], float] = backoff,
+) -> None:
+    """Run a worker until SIGTERM or Ctrl+C, then shut down cleanly.
+
+    `retry_delay` turns the number of the failed attempt into seconds to wait.
+    """
 
     async def main() -> None:
-        worker = Worker(dsn, handlers, settings)
+        worker = Worker(dsn, handlers, settings, retry_delay=retry_delay)
         loop = asyncio.get_running_loop()
         # signal.signal and not loop.add_signal_handler, which Windows lacks.
         for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
