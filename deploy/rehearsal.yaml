@@ -1,0 +1,28 @@
+# Laid over compose.yaml by rehearse.py: a database and a receiver on this machine.
+services:
+  caddy:
+    ports: !override ["127.0.0.1:18080:80", "127.0.0.1:18443:443"]
+  worker-1: &worker
+    environment:
+      ALLOW_INSECURE_TARGETS: "true"
+  worker-2: *worker
+  api:
+    environment:
+      ALLOW_INSECURE_TARGETS: "true"
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: relayq
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, relayq]
+      interval: 1s
+      retries: 60
+
+  # Answers after two seconds, so that a deploy always meets jobs in progress.
+  receiver:
+    image: python:3.12-slim-trixie  # not ours, or the deploy would replace it too
+    command: [python, -u, /receiver.py]
+    volumes: ["./rehearsal_receiver.py:/receiver.py:ro"]

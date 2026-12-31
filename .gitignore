@@ -5,3 +5,8 @@ __pycache__/
 .ruff_cache/
 dist/
 .env
+deploy/rds-ca.pem
+deploy/rehearsal.env
+.terraform/
+*.tfstate*
+*.tfvars
