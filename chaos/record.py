@@ -18,7 +18,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 TARGET = Path(__file__).parents[1] / "docs" / "killed-worker.gif"
-SIZE = {"width": 1100, "height": 500}
+SIZE = {"width": 1100, "height": 540}
 FILL = 45  # seconds until the track looks like a normal day
 CAPTION = """
 <body style="margin:0;background:#10203f;color:#fff;font:600 21px/52px Archivo,sans-serif">

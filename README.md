@@ -5,7 +5,7 @@ A webhook delivery service on PostgreSQL that does not lose work when its worker
 ![Three workers deliver webhooks. One is killed, its leases run out, and another worker finishes its jobs.](docs/killed-worker.gif)
 
 *A real recording, made by `python -m chaos.record`. The first worker is killed, its leases
-run out, and another worker finishes its two jobs.*
+run out, and the others finish its jobs.*
 
 Your application sends one event. relayq stores it, signs it, and delivers it to every
 address that wants it, for hours if it has to. It needs PostgreSQL and nothing else: no
@@ -73,7 +73,8 @@ uv run python -m chaos.demo
 ```
 
 This prints the address of the dashboard, a key to sign in with, and the command that kills
-each worker. Kill one and watch.
+each worker. Press "Send a test" to follow one event until it arrives, then kill a worker and
+watch the others finish its jobs.
 
 [Using it](docs/usage.md) explains the API, what receivers get, the settings and the metrics.
 [examples/](examples) has a receiver to copy and a guide for sending notifications to Discord.
@@ -136,7 +137,8 @@ every minute, because the run is short. [All the numbers](experiments/bloat.csv)
   and each of them uses up one attempt.
 - Signing secrets are stored in plain form, because every delivery needs them. Whoever can
   read the database can forge webhooks.
-- There is one API key for everything, and no route yet to list, enable or disable endpoints.
+- There is one API key for everything, and no way yet to enable, disable or delete a
+  receiver. The dashboard lists them and can add one.
 - Events and finished jobs are never deleted, and the dashboard and `/metrics` count all of
   them each time. That gets slow with millions of jobs.
 
