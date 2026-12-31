@@ -1,10 +1,11 @@
 """A PostgreSQL server that may be crashed at will."""
 
 import contextlib
-import socket
+import random
 import subprocess
 import time
 import uuid
+from collections.abc import Sequence
 
 import psycopg
 
@@ -12,22 +13,31 @@ import psycopg
 class CrashablePostgres:
     """A private PostgreSQL container, so crashing it disturbs nobody else."""
 
-    def __init__(self):
-        self.name = f"relayq-test-{uuid.uuid4().hex[:12]}"
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        self.dsn = f"postgresql://relayq@127.0.0.1:{port}/relayq"
-        try:
-            _docker(
-                "run", "--detach", "--name", self.name,
-                "--env", "POSTGRES_USER=relayq", "--env", "POSTGRES_HOST_AUTH_METHOD=trust",
-                "--publish", f"127.0.0.1:{port}:5432", "postgres:16",
-            )  # fmt: skip
-            self._wait_until_ready()
-        except BaseException:
-            self.close()
-            raise
+    def __init__(self, ports: Sequence[int] | None = None) -> None:
+        # The port has to stay ours while the server is down, so it is chosen from
+        # below the ranges that Windows and Linux hand out by themselves. Asking the
+        # system for a free port is not enough: with Docker Desktop, the port must
+        # also be free inside Docker's virtual machine.
+        ports = ports or random.sample(range(20_000, 30_000), 5)
+        for port in ports:
+            self.name = f"relayq-test-{uuid.uuid4().hex[:12]}"
+            self.port = port
+            self.dsn = f"postgresql://relayq@127.0.0.1:{port}/relayq"
+            try:
+                _docker(
+                    "run", "--detach", "--name", self.name,
+                    "--env", "POSTGRES_USER=relayq", "--env", "POSTGRES_HOST_AUTH_METHOD=trust",
+                    "--publish", f"127.0.0.1:{port}:5432", "postgres:16",
+                )  # fmt: skip
+                self._wait_until_ready()
+                return
+            except RuntimeError as e:
+                self.close()
+                if "port" not in str(e) or port == ports[-1]:
+                    raise
+            except BaseException:
+                self.close()
+                raise
 
     def crash(self):
         _docker("kill", self.name)  # SIGKILL: no clean shutdown, recovery on start
@@ -50,4 +60,6 @@ class CrashablePostgres:
 
 
 def _docker(*args):
-    subprocess.run(["docker", *args], check=True, capture_output=True, timeout=120)
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=120)
+    if done.returncode != 0:
+        raise RuntimeError(f"docker {args[0]} failed: {done.stderr.strip()}")

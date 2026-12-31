@@ -9,9 +9,11 @@ import random
 from collections import Counter
 
 import httpx
+import psycopg
 import pytest
 
 from chaos.invariants import check
+from chaos.postgres import CrashablePostgres
 from chaos.receiver import Receiver
 
 EVENTS = {"evt_1", "evt_2"}
@@ -117,3 +119,18 @@ async def test_receiver_records_what_it_accepted_and_only_that():
     assert 20 < len(accepted) < 80
     assert receiver.received == Counter(accepted)
     assert receiver.refused == 100 - len(accepted)
+
+
+def test_private_postgres_tries_another_port_when_one_is_taken(crashable_postgres):
+    second = CrashablePostgres(ports=[crashable_postgres.port, crashable_postgres.port + 1])
+    try:
+        assert second.port == crashable_postgres.port + 1
+        with psycopg.connect(second.dsn) as conn:
+            assert conn.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        second.close()
+
+
+def test_docker_errors_are_shown(crashable_postgres):
+    with pytest.raises(RuntimeError, match="port"):
+        CrashablePostgres(ports=[crashable_postgres.port])
