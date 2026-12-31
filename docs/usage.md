@@ -17,6 +17,9 @@ uv run relayq api        # http://127.0.0.1:8000, and in a second terminal:
 uv run relayq worker
 ```
 
+`relayq all` does all three in one process, on the port in `PORT` if that is set. That is enough
+for [free hosting](free-hosting.md). To survive a crash without a pause, run two workers.
+
 ## API
 
 Every `/v1` route needs the header `Authorization: Bearer <key>`. The key is your `API_KEY`,
@@ -35,7 +38,7 @@ or that of one [customer](#customers).
 | `POST /v1/jobs/{id}/replay` | Tries a `dead` job again |
 | `POST /v1/jobs/{id}/cancel` | Cancels a waiting job |
 | `GET /healthz` | 200 only if the database answers. Needs no key. |
-| `GET /metrics` | Numbers for Prometheus. Needs no key, so do not expose it to the internet. |
+| `GET /metrics` | Numbers for Prometheus. Needs no key, so do not expose it to the internet. Under `relayq all` it needs your `API_KEY`. |
 
 A `202` for an event means that it and its deliveries are committed. If you get no answer,
 or a 5xx, send the same request again with the same `Idempotency-Key` header: you get the

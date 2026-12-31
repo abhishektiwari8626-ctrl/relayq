@@ -16,3 +16,5 @@ ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001
 # Not through a shell: SIGTERM has to reach the worker, or it cannot finish its jobs.
 ENTRYPOINT ["relayq"]
+# Without a command, one container does everything. deploy/compose.yaml runs the parts alone.
+CMD ["all", "--host", "0.0.0.0"]

@@ -83,6 +83,7 @@ and the command that kills each worker. Press "Send a test" to follow one event 
 arrives, then kill a worker and watch the others finish its jobs.
 
 [Using it](docs/usage.md) explains the API, what receivers get, the settings and the metrics.
+[Free hosting](docs/free-hosting.md) puts it online without paying, and [deploy/](deploy) on AWS.
 [examples/](examples) has a receiver to copy and a guide for sending notifications to Discord.
 
 ## What it promises
