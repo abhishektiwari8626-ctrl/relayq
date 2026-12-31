@@ -9,13 +9,25 @@
 {% endblock %}
 {% block main %}
 <p id="stale" class="stale" role="status" hidden></p>
-<section class="summary" data-part="summary">{{ parts.html.summary | safe }}</section>
+<section class="summary">
+  {% if not signed_in %}<p class="what-is">{{ ABOUT }}</p>{% endif %}
+  <div data-part="summary">{{ parts.html.summary | safe }}</div>
+  {% if signed_in %}
+  <div class="try">
+    {% if parts.testable | length == 1 %}<form method="post" action="/endpoints/{{ parts.testable[0] }}/test"><button class="primary">Send a test</button></form>
+    {% else %}<a class="button primary" href="#receivers">{{ "Send a test" if parts.testable else "Add a receiver" }}</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
 
 <section class="track" aria-labelledby="track-title">
   <div class="track-head">
-    <h2 id="track-title">Workers, last 60 seconds</h2>
+    <div>
+      <h2 id="track-title">Workers, last 60 seconds</h2>
+      <p>Each row is a worker, each bar one delivery. If a worker crashes, its jobs move to another row.</p>
+    </div>
     <ul class="legend">
-      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar running" x="1" y="1" width="15" height="10" rx="3"/><path class="tail" d="M17 6h8M25 2v8"/></svg>Running, and how long its lease lasts</li>
+      <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar running" x="1" y="1" width="15" height="10" rx="3"/><path class="tail" d="M17 6h8M25 2v8"/></svg>Running, and time left to report back</li>
       <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar succeeded" x="1" y="1" width="24" height="10" rx="3"/></svg>Delivered</li>
       <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar failed" x="1" y="1" width="24" height="10" rx="3"/></svg>Failed, will retry</li>
       <li><svg viewBox="0 0 26 12" aria-hidden="true"><rect class="bar lease_expired" x="1" y="1" width="24" height="10" rx="3"/></svg>Worker lost</li>
@@ -30,9 +42,16 @@
     <h2 id="attempts-title">Latest attempts</h2>
     <div data-part="attempts">{{ parts.html.attempts | safe }}</div>
   </section>
-  <section aria-labelledby="gave-up">
-    <h2 id="gave-up">Gave up</h2>
-    <div data-part="dead">{{ parts.html.dead | safe }}</div>
-  </section>
+  <div>
+    <section aria-labelledby="receivers">
+      <h2 id="receivers">Receivers</h2>
+      <div data-part="receivers">{{ parts.html.receivers | safe }}</div>
+      {% if signed_in %}{% include "_add_receiver.html" %}{% endif %}
+    </section>
+    <section aria-labelledby="gave-up">
+      <h2 id="gave-up">Gave up</h2>
+      <div data-part="dead">{{ parts.html.dead | safe }}</div>
+    </section>
+  </div>
 </div>
 {% endblock %}

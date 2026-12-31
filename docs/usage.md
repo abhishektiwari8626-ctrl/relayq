@@ -56,6 +56,11 @@ addresses is not public, and connects to exactly the address that was checked. O
 
 ## Dashboard
 
+To check that everything works, press "Send a test". It sends a real event of the type
+`relayq.test` to one receiver, through the same database, workers and signatures as any other
+event, and its page says "It works" as soon as the receiver has answered with a 2xx. If no
+receiver exists yet, add its address on the same page. Its secret is shown once.
+
 `/` shows what every worker is doing. A white bar is a running job, and the thin line after
 "now" is the time the worker has left to renew its lease. Click a bar to see the event, its
 payload and every attempt. Deliveries that gave up have a Replay button.

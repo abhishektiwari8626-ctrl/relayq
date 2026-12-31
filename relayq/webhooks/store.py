@@ -55,8 +55,11 @@ async def create_event(
     payload: bytes,
     idempotency_key: str | None = None,
     max_attempts: int = 8,
+    only: int | None = None,
 ) -> Event:
     """Store an event together with one delivery job per enabled endpoint.
+
+    With `only`, just that endpoint gets it, if it is enabled.
 
     Once this returns, everything is committed. If it raises, nothing was stored,
     unless the connection broke during the commit: then nobody can tell, and trying
@@ -88,6 +91,8 @@ async def create_event(
         event = Event(**row)
         await cur.execute(_SQL["enabled_endpoints"])
         for endpoint in await cur.fetchall():
+            if only not in (None, endpoint["id"]):
+                continue
             await queue.enqueue(
                 conn,
                 KIND,

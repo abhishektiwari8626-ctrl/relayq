@@ -69,6 +69,29 @@ LEFT JOIN events e ON e.id = j.payload->>'event_id'
 LEFT JOIN endpoints p ON p.id::text = j.payload->>'endpoint_id'
 ORDER BY a.started_at DESC, a.job_id;
 
+-- name: last_delivery
+-- Among the latest attempts only, because finished_at has no index.
+SELECT max(finished_at) AS at FROM (
+  SELECT finished_at, outcome FROM job_attempts ORDER BY started_at DESC LIMIT %(attempts)s
+) a WHERE outcome = 'succeeded';
+
+-- name: receivers
+-- Each endpoint and how its last delivery went, if that is among the latest attempts.
+WITH latest AS (
+  SELECT DISTINCT ON (j.payload->>'endpoint_id')
+         j.payload->>'endpoint_id' AS endpoint_id, a.outcome, a.finished_at, a.error
+  FROM (SELECT * FROM job_attempts ORDER BY started_at DESC LIMIT %(attempts)s) a
+  JOIN jobs j ON j.id = a.job_id
+  WHERE a.outcome IN ('succeeded', 'failed')
+  ORDER BY j.payload->>'endpoint_id', a.finished_at DESC
+)
+SELECT p.id, p.url, p.enabled, p.disabled_reason, l.outcome, l.finished_at, l.error
+FROM endpoints p LEFT JOIN latest l ON l.endpoint_id = p.id::text
+ORDER BY p.enabled DESC, p.id DESC LIMIT %(limit)s;
+
+-- name: can_receive
+SELECT 1 FROM endpoints WHERE id = %(id)s AND enabled;
+
 -- name: dead_jobs
 SELECT j.id AS job_id, j.attempt, j.max_attempts, j.last_error, j.finished_at,
        e.id AS event_id, coalesce(e.type, j.kind) AS type, p.url

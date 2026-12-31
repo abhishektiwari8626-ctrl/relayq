@@ -3,6 +3,7 @@
 import asyncio
 import re
 import time
+from urllib.parse import urlencode
 
 import pytest
 from support import eventually
@@ -243,3 +244,138 @@ async def test_viewers_at_the_same_moment_share_one_look_at_the_database(browser
     await browser.post(f"/jobs/{job_id}/replay")
     summary = (await browser.get("/board")).json()["html"]["summary"]
     assert re.search(r'class="ready"><dt>Waiting</dt><dd>1</dd>', summary)
+
+
+# --- Trying it out ---------------------------------------------------------
+
+
+async def add_receiver(browser, url, **headers):
+    return await browser.post("/endpoints", content=urlencode({"url": url}), headers=headers)
+
+
+async def rows(conn, sql):
+    return await (await conn.execute(sql)).fetchall()
+
+
+async def test_a_new_install_says_what_to_do_first(browser):
+    text = (await browser.get("/")).text
+    assert "Add a receiver" in text
+    assert 'action="/endpoints"' in text
+    assert "Send a test" not in text  # there is nobody to send it to
+
+
+async def test_a_receiver_can_be_added_from_the_page_and_shows_its_secret_once(browser, conn):
+    url = "http://127.0.0.1:9/hook"  # must resolve, unlike URL
+    answer = await add_receiver(browser, url)
+
+    assert answer.status_code == 201
+    [(stored, secret)] = await rows(conn, "SELECT url, secret FROM endpoints")
+    assert stored == url
+    assert secret in answer.text
+    board = (await browser.get("/")).text
+    assert "127.0.0.1:9/hook" in board
+    assert secret not in board
+
+
+async def test_an_address_that_is_not_allowed_is_explained_and_not_stored(dsn, conn):
+    async with api(dsn, key=None, allow_insecure=False) as browser:
+        await browser.post("/login", content=f"key={KEY}")
+        answer = await add_receiver(browser, "http://127.0.0.1/hook")
+    assert answer.status_code == 422
+    assert 'role="alert"' in answer.text
+    assert 'value="http://127.0.0.1/hook"' in answer.text  # nobody likes to type it again
+    assert await rows(conn, "SELECT 1 FROM endpoints") == []
+
+
+async def test_a_test_event_goes_to_the_chosen_receiver_only(browser, conn):
+    await store.create_endpoint(conn, URL)
+    chosen = await store.create_endpoint(conn, URL)
+
+    answer = await browser.post(f"/endpoints/{chosen.id}/test")
+
+    [(event_id, event_type)] = await rows(conn, "SELECT id, type FROM events")
+    assert (answer.status_code, answer.headers["location"]) == (303, f"/events/{event_id}")
+    assert event_type == "relayq.test"
+    [(payload,)] = await rows(conn, "SELECT payload FROM jobs")
+    assert payload == {"event_id": event_id, "endpoint_id": chosen.id}
+
+
+async def test_a_receiver_that_is_turned_off_gets_no_test(browser, conn):
+    endpoint = await store.create_endpoint(conn, URL)
+    await store.disable_endpoint(conn, endpoint.id, "the receiver answered 410 Gone")
+
+    board = (await browser.get("/")).text
+    assert "the receiver answered 410 Gone" in board
+    assert "Send a test" not in board
+    for missing in (endpoint.id, 99, 2**63):
+        assert (await browser.post(f"/endpoints/{missing}/test")).status_code == 404
+    assert await rows(conn, "SELECT 1 FROM events") == []
+
+
+async def test_strangers_and_other_websites_cannot_add_receivers_or_send_tests(dsn, browser, conn):
+    endpoint = await store.create_endpoint(conn, URL)
+    evil = {"origin": "https://evil.test"}
+    async with api(dsn, key=None, public_dashboard=True) as stranger:
+        assert (await add_receiver(stranger, URL)).status_code == 401
+        assert (await stranger.post(f"/endpoints/{endpoint.id}/test")).status_code == 401
+        page = (await stranger.get("/")).text
+        assert "<form" not in page.partition("<main")[2]
+        assert "secret-token" not in page
+    assert (await add_receiver(browser, URL, **evil)).status_code == 403
+    assert (await browser.post(f"/endpoints/{endpoint.id}/test", headers=evil)).status_code == 403
+    assert len(await rows(conn, "SELECT 1 FROM endpoints")) == 1
+    assert await rows(conn, "SELECT 1 FROM events") == []
+
+
+# --- Knowing that it works -------------------------------------------------
+
+
+async def test_the_test_events_page_says_whether_it_worked(browser, conn):
+    endpoint = await store.create_endpoint(conn, URL)
+    path = (await browser.post(f"/endpoints/{endpoint.id}/test")).headers["location"]
+
+    async def page():
+        return (await browser.get(path)).text
+
+    text = await page()
+    assert "Sending your test" in text
+    assert "data-unfinished" in text  # the script keeps looking
+    [job] = await queue.claim(conn, worker="host-1-a", limit=1, lease_seconds=30)
+    await queue.fail(conn, job.id, job.fence, error="HTTP 500", delay=600)
+    assert "Not delivered yet" in await page()
+
+    await conn.execute("UPDATE jobs SET run_at = now()")
+    [job] = await queue.claim(conn, worker="host-1-a", limit=1, lease_seconds=30)
+    await queue.complete(conn, job.id, job.fence)
+    text = await page()
+    assert "It works" in text
+    assert "data-unfinished" not in text
+
+
+async def test_a_test_that_failed_for_good_does_not_say_that_it_works(browser, conn):
+    endpoint = await store.create_endpoint(conn, URL)
+    path = (await browser.post(f"/endpoints/{endpoint.id}/test")).headers["location"]
+    await run_once(conn, permanent=True)
+    text = (await browser.get(path)).text
+    assert "The test was not delivered" in text
+    assert "It works" not in text
+
+
+async def test_board_says_when_the_last_delivery_was(browser, conn, dsn):
+    await store.create_endpoint(conn, URL)
+    await store.create_event(conn, type="order.paid", payload=EVENT)
+    assert "Last delivery" not in (await browser.get("/")).text
+    [job] = await queue.claim(conn, worker="host-1-a", limit=1, lease_seconds=30)
+    await queue.complete(conn, job.id, job.fence)
+    await conn.execute("UPDATE job_attempts SET finished_at = now() - interval '3 hours'")
+
+    async with api(dsn, key=None, public_dashboard=True) as later:
+        assert "Last delivery 3 h ago" in (await later.get("/")).text
+
+
+@pytest.mark.parametrize(
+    ("waiting", "says"),
+    [(4.9, ""), (5, "Some are waiting for a free worker, the oldest for 5.0 s.")],
+)
+def test_a_queue_that_is_growing_is_mentioned_before_it_is_a_problem(waiting, says):
+    assert headline(Counts(ready=3, running=1, oldest_waiting=waiting))[1] == says

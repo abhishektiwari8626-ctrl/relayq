@@ -76,6 +76,13 @@ def create_app(
         async with pool.connection() as conn:
             return Response(await metrics(conn), media_type="text/plain; version=0.0.4")
 
+    async def register(url: str) -> store.Endpoint:
+        """Raises UnsafeTarget if webhooks may not be sent there."""
+        target = parse_target(url, allow_insecure=allow_insecure)
+        await find_addresses(target, allow_insecure=allow_insecure)
+        async with pool.connection() as conn:
+            return await store.create_endpoint(conn, url)
+
     # The routes read their body themselves. FastAPI would read all of it, whatever its
     # size, before it even looks at the key.
     #
@@ -92,12 +99,9 @@ def create_app(
                 422, 'the body must be JSON such as {"url": "https://..."}'
             ) from None
         try:
-            target = parse_target(new.url, allow_insecure=allow_insecure)
-            await find_addresses(target, allow_insecure=allow_insecure)
+            return await register(new.url)
         except UnsafeTarget as e:
             raise HTTPException(422, str(e)) from e
-        async with pool.connection() as conn:
-            return await store.create_endpoint(conn, new.url)
 
     @v1.post("/events", status_code=202)
     async def send_event(
@@ -165,7 +169,9 @@ def create_app(
         return {"id": job_id, "state": "cancelled"}
 
     app.include_router(v1)
-    app.include_router(dashboard(pool, api_key, public=public_dashboard, read_body=_read_body))
+    app.include_router(
+        dashboard(pool, api_key, public=public_dashboard, read_body=_read_body, register=register)
+    )
     app.mount("/static", StaticFiles(directory=HERE / "static"))
     return app
 
