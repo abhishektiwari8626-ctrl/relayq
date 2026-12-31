@@ -4,7 +4,7 @@
   <thead><tr><th>Event</th><th>Receiver</th><th>Worker</th><th>Result</th><th class="number">Took</th></tr></thead>
   <tbody>
   {% for a in attempts %}
-  <tr>
+  <tr data-key="{{ a.job_id }}:{{ a.fence }}">
     <td>{% if a.event_id %}<a href="/events/{{ a.event_id }}">{{ a.type }}</a>{% else %}{{ a.type }}{% endif %}</td>
     <td class="url" title="{{ a.url or '' }}">{{ (a.url or "none") | replace("https://", "") | replace("http://", "") }}</td>
     <td>{{ a.worker | worker }}</td>

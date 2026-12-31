@@ -1,8 +1,9 @@
-<h1>{{ headline[0] }}</h1>
+<h1 data-key="headline">{{ headline[0] }}</h1>
 {% if headline[1] %}<p class="advice">{{ headline[1] }}</p>{% endif %}
+{% if last_delivery %}<p class="proof"><span class="result succeeded">Last delivery {{ last_delivery | ago }}</span></p>{% endif %}
 <dl class="counts">
   {% for state, name in STATES.items() %}
-  <div class="{{ state }}{% if not counts[state] %} none{% endif %}"><dt>{{ name }}</dt><dd>{{ "{:,}".format(counts[state]) }}</dd></div>
+  <div data-key="{{ state }}" class="{{ state }}{% if not counts[state] %} none{% endif %}"><dt>{{ name }}</dt><dd>{{ "{:,}".format(counts[state]) }}</dd></div>
   {% endfor %}
   <div class="oldest{% if not counts.oldest_waiting %} none{% endif %}"><dt>Longest wait now</dt><dd>{{ counts.oldest_waiting | duration if counts.oldest_waiting else "0 s" }}</dd></div>
 </dl>

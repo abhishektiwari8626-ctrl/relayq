@@ -18,10 +18,10 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 TARGET = Path(__file__).parents[1] / "docs" / "killed-worker.gif"
-SIZE = {"width": 1100, "height": 500}
+SIZE = {"width": 1100, "height": 540}
 FILL = 45  # seconds until the track looks like a normal day
 CAPTION = """
-<body style="margin:0;background:#10203f;color:#fff;font:600 21px/52px Archivo,sans-serif">
+<body style="margin:0;background:#07302c;color:#fff;font:600 21px/52px Archivo,sans-serif">
 <style>@font-face{font-family:Archivo;src:url(%s/static/archivo.woff2)}</style>
 <div style="padding:0 44px">%s</div>"""
 
@@ -37,8 +37,12 @@ def main() -> None:
     finally:
         for process in [*psutil.Process(demo.pid).children(recursive=True), demo]:
             process.kill()
-    # One palette for all pictures, or the colours flicker.
-    palette = frames[len(frames) // 2].quantize(64, dither=Image.Dither.NONE)
+    # One palette for all pictures, or the colours flicker. The red comes only at the end.
+    width, height = frames[0].size
+    both = Image.new("RGB", (width, 2 * height))
+    both.paste(frames[0], (0, 0))
+    both.paste(frames[-1], (0, height))
+    palette = both.quantize(64, dither=Image.Dither.NONE)
     frames = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
     TARGET.parent.mkdir(exist_ok=True)
     frames[0].save(
@@ -63,7 +67,7 @@ def record(url: str, key: str, workers: list[int]) -> tuple[list[Image.Image], l
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport=SIZE, color_scheme="light")
-        page.goto(url)
+        page.goto(url + "/login")
         page.fill("#key", key)
         page.click("button.primary")
         time.sleep(FILL)
@@ -101,7 +105,7 @@ def record(url: str, key: str, workers: list[int]) -> tuple[list[Image.Image], l
             if phase == 1 and said.startswith(f"pid {killed} "):
                 phase, moved = 2, now
             # The track grows and shrinks, so put it back at the top each time.
-            page.evaluate("document.querySelector('.track').scrollIntoView()")
+            page.evaluate("document.querySelector('.track').scrollIntoView({behavior: 'instant'})")
             board = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
             frame = Image.new("RGB", (SIZE["width"], SIZE["height"] + 52))
             frame.paste(board, (0, 0))

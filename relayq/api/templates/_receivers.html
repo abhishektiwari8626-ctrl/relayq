@@ -1,0 +1,20 @@
+{% if receivers %}
+<ul class="rows">
+  {% for r in receivers %}
+  <li>
+    <div>
+      <p class="url what" title="{{ r.url }}">{{ r.url | replace("https://", "") | replace("http://", "") }}</p>
+      <p class="why">
+        {%- if not r.enabled %}Turned off: {{ r.disabled_reason }}
+        {%- elif r.outcome == "succeeded" %}<span class="result succeeded">Delivered {{ r.finished_at | ago }}</span>
+        {%- elif r.outcome %}<span class="result failed">Failed {{ r.finished_at | ago }}</span>{% if r.error %}: {{ r.error | truncate(80) }}{% endif %}
+        {%- else %}No recent delivery{% endif -%}
+      </p>
+    </div>
+    {% if signed_in and r.enabled %}<form method="post" action="/endpoints/{{ r.id }}/test"><button id="test-{{ r.id }}">Send a test<span class="hidden"> to receiver {{ r.id }}</span></button></form>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">Nobody gets your events yet. Add the first address below.</p>
+{% endif %}

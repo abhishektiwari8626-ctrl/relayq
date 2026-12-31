@@ -56,7 +56,14 @@ addresses is not public, and connects to exactly the address that was checked. O
 
 ## Dashboard
 
-`/` shows what every worker is doing. A white bar is a running job, and the thin line after
+To check that everything works, press "Send a test". It sends a real event of the type
+`relayq.test` to one receiver, through the same database, workers and signatures as any other
+event, and its page says "It works" as soon as the receiver has answered with a 2xx. If no
+receiver exists yet, add its address on the same page. Its secret is shown once.
+
+`/live` shows what every worker is doing, and so does `/` once you are signed in. Everybody
+else gets a page there that says what relayq is, with a simulation in which they can crash
+workers. A yellow bar is a running job, and the thin line after
 "now" is the time the worker has left to renew its lease. Click a bar to see the event, its
 payload and every attempt. Deliveries that gave up have a Replay button.
 
@@ -64,7 +71,7 @@ Sign in with the `API_KEY`. The browser gets a signed cookie that lasts 12 hours
 key. With `PUBLIC_DASHBOARD=true` anyone may look without signing in, but sees only host
 names and status codes: no full URLs, payloads or answers, and no buttons.
 
-It is server-rendered HTML and one file of plain JavaScript, with nothing to build. All
+It is server-rendered HTML with a little plain JavaScript and nothing to build. All
 viewers together cost one look at the database per second.
 
 ## Metrics

@@ -21,9 +21,11 @@ from chaos.receiver import Receiver
 from chaos.run import WINDOWS
 from relayq.cli import migrate
 
+RESTART = 20  # seconds, long enough to watch the other workers take over first
 EVENTS = ("order.paid", "order.shipped", "invoice.created", "user.signed_up", "refund.issued")
 DEFAULT_DSN = "postgresql://relayq@127.0.0.1:54329/relayq"
 DATABASE = "relayq_demo"
+KILL = "taskkill /F /PID" if WINDOWS else "kill -9"
 
 
 def start(*arguments: str, env: dict[str, str], quiet: bool) -> subprocess.Popen:
@@ -66,6 +68,18 @@ async def send_events(client: httpx.AsyncClient, per_second: float) -> None:
         await asyncio.sleep(random.expovariate(per_second))
 
 
+async def replace_dead(workers: list[subprocess.Popen], start_worker) -> None:
+    """What Docker or systemd does on a server: a worker that died is started again."""
+    while True:
+        await asyncio.sleep(1)
+        for i, worker in enumerate(workers):
+            if worker.poll() is not None:
+                await asyncio.sleep(RESTART)
+                workers[i] = start_worker()
+                await asyncio.sleep(1)
+                print(f"  A new worker replaced it:  {KILL} {real_pid(workers[i])}", flush=True)
+
+
 async def demo(args: argparse.Namespace) -> None:
     key = os.environ.get("API_KEY") or secrets.token_urlsafe(16)
     env = os.environ | {
@@ -77,6 +91,11 @@ async def demo(args: argparse.Namespace) -> None:
     }
     url = f"http://127.0.0.1:{args.port}"
     processes = [start("api", "--port", str(args.port), env=env, quiet=True)]
+    workers = []
+
+    def start_worker() -> subprocess.Popen:
+        return start("worker", env=env, quiet=True)
+
     try:
         async with (
             Receiver(random.Random(), failure_rate=0.08, delay=answer_time) as receiver,
@@ -93,18 +112,19 @@ async def demo(args: argparse.Namespace) -> None:
                         sys.exit(f"The API could not start. Is port {args.port} in use?")
                     await asyncio.sleep(0.2)
             await client.post("/v1/endpoints", json={"url": f"{receiver.url}hooks"})
-            workers = [start("worker", env=env, quiet=True) for _ in range(args.workers)]
-            processes += workers
+            workers += [start_worker() for _ in range(args.workers)]
             await asyncio.sleep(1)
-            kill = "taskkill /F /PID" if WINDOWS else "kill -9"
             print(f"\n  Dashboard  {url}\n  API key    {key}")
-            print("\n  Kill a worker and watch its jobs move:")
+            print('\n  1. Open the dashboard, sign in with the key and press "Send a test".')
+            print("  2. Kill a worker and watch its jobs move:")
             for worker in workers:
-                print(f"    {kill} {real_pid(worker)}")
+                print(f"    {KILL} {real_pid(worker)}")
             print("\n  Ctrl+C stops everything.\n", flush=True)
-            await send_events(client, args.rate)
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(replace_dead(workers, start_worker))
+                tasks.create_task(send_events(client, args.rate))
     finally:
-        for process in processes:
+        for process in processes + workers:
             for child in psutil.Process(process.pid).children() if process.poll() is None else []:
                 child.kill()
             process.kill()

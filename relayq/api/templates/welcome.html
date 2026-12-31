@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}relayq: webhooks that survive crashes{% endblock %}
+{% block head %}<meta name="description" content="{{ ABOUT }}">
+  <script src="/static/welcome.js" type="module"></script>{% endblock %}
+{% block tools %}
+<a class="quiet" href="{{ SOURCE }}">Source code</a>
+{% if public %}<a class="quiet" href="/live">Live board</a>{% endif %}
+{% endblock %}
+{% block main %}
+<section class="stage hero">
+  <h1><span>Crash a worker.</span> <span>Nothing gets lost.</span></h1>
+  <div class="pitch">
+    <p>relayq delivers webhooks with PostgreSQL and nothing else. When a worker dies in the middle of its jobs, the others finish them.</p>
+    <div class="actions">
+      <button class="primary" id="crash" type="button">Crash a worker</button>
+      <a class="button" href="#run">Run it yourself</a>
+    </div>
+  </div>
+  <p id="handover" class="story" role="status"></p>
+  <div id="track" class="lanes"></div>
+  <dl class="counts">
+    <div><dt>Sent</dt><dd data-count="sent">0</dd></div>
+    <div><dt>On their way</dt><dd data-count="open">0</dd></div>
+    <div><dt>Delivered</dt><dd data-count="delivered">0</dd></div>
+    <div><dt>Arrived twice</dt><dd data-count="twice">0</dd></div>
+    <div class="lost"><dt>Lost</dt><dd data-count="lost">0</dd></div>
+  </dl>
+  <p class="note">This is a simulation in your browser. It follows relayq's rules with a lease of 3 seconds, and it draws with the code of the real dashboard.</p>
+</section>
+
+<section class="wide proof-of" aria-labelledby="proof">
+  <h2 id="proof">The real one had a harder day</h2>
+  <p class="lead">A test sent 18,000 events through relayq. Meanwhile it killed 165 workers, froze 30 and crashed the database 6 times. Every single event arrived.</p>
+  <canvas id="dots" data-all="18000" data-twice="3029" role="img" aria-label="18,000 dots, one for each event. 14,971 arrived once, 3,029 arrived more than once and none were lost."></canvas>
+  <ul class="legend">
+    <li><span class="swatch once"></span>14,971 arrived once</li>
+    <li><span class="swatch twice"></span>3,029 arrived more than once</li>
+    <li><span class="swatch none"></span>0 lost</li>
+  </ul>
+  <p class="aside">Why more than once? A worker can die after the receiver got the webhook, but before anybody wrote that down. Then relayq sends it again with the same id, so the receiver can ignore it. <a href="{{ SOURCE }}/blob/main/docs/chaos.md">How the test works</a></p>
+</section>
+
+<section class="wide" aria-labelledby="how">
+  <h2 id="how">Three rules, and the SQL behind them</h2>
+  <ol class="rules">
+    {% for name, title, text in [
+      ("save", "Save first, answer later", "The event and its jobs are stored in one transaction before your app gets an answer. If your app is not sure and sends it again, it is still one event."),
+      ("lease", "Borrow a job, never own it", "A worker claims a job for 30 seconds and keeps renewing that lease. If the worker dies, the lease runs out and another one takes over."),
+      ("fence", "Late results do not count", "Every claim gives the job a higher number. A worker that froze and wakes up still has the old number, so the database refuses its result."),
+    ] %}
+    <li>
+      <div>
+        <h3>{{ title }}</h3>
+        <p>{{ text }}</p>
+      </div>
+      <pre tabindex="0"><code>{{ sql[name][0] }}<mark>{{ sql[name][1] }}</mark>{{ sql[name][2] }}</code></pre>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+
+<section class="stage run" aria-labelledby="run">
+  <div>
+    <h2 id="run">Now crash a real one</h2>
+    <p>You need Docker and <a href="https://docs.astral.sh/uv/">uv</a>. The last command prints an address, a key and how to kill each worker.</p>
+    <p>relayq is new, and nobody runs it in production yet.</p>
+  </div>
+  <div class="commands">
+    <pre tabindex="0"><code id="commands">git clone {{ SOURCE }}
+cd relayq
+docker compose up -d --wait
+uv run python -m chaos.demo</code></pre>
+    <button id="copy" type="button" hidden>Copy</button>
+  </div>
+</section>
+
+<footer class="stage foot">
+  <p><a href="{{ SOURCE }}">Source code</a></p>
+  <p>The colors are combination 338 of Sanzo Wada's <cite>A Dictionary of Color Combinations</cite>.</p>
+</footer>
+{% endblock %}

@@ -1,0 +1,10 @@
+<form class="add" method="post" action="/endpoints">
+  <label for="url">Address of a new receiver</label>
+  <div>
+    <input id="url" name="url" type="url" inputmode="url" required placeholder="https://example.com/webhooks"
+           autocomplete="off" spellcheck="false" value="{{ url or '' }}" aria-describedby="url-help"{% if problem %} aria-invalid="true" autofocus{% endif %}>
+    <button>Add receiver</button>
+  </div>
+  {% if problem %}<p id="url-help" class="problem" role="alert">This address cannot be used: {{ problem }}.</p>
+  {% else %}<p id="url-help">From then on, relayq sends every event there.</p>{% endif %}
+</form>

@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import hashlib
 import hmac
+import json
 import re
 import time
 from datetime import UTC, datetime
@@ -18,13 +19,27 @@ from psycopg_pool import AsyncConnectionPool
 
 from relayq.api.queries import fetch
 from relayq.queue import queue
+from relayq.sql import load_queries
+from relayq.webhooks import store
+from relayq.webhooks.ssrf import UnsafeTarget
 
 HERE = Path(__file__).parent
 COOKIE = "relayq_session"
 SESSION_SECONDS = 12 * 3600
 TRACK_SECONDS = 90  # a little more than the page shows
 LATE = 30  # seconds after which waiting jobs are a problem
+SLOW = 5  # seconds after which they are worth a mention
 FRESH = 0.9  # seconds for which all viewers share one look at the database
+
+ABOUT = (
+    "relayq delivers webhooks. An app sends an event once. relayq saves it and keeps trying to"
+    " deliver it, for hours if it has to, even if its own workers crash."
+)
+SOURCE = "https://github.com/abhishektiwari8626-ctrl/relayq"
+TEST = "relayq.test"  # the type of the events that the test button sends
+TEST_PAYLOAD = json.dumps(
+    {"type": TEST, "message": "A test from the relayq dashboard. If you can read this, it arrived."}
+).encode()
 
 STATE_NAMES = {
     "ready": "Waiting",
@@ -40,12 +55,19 @@ OUTCOME_NAMES = {
     "lease_expired": "Worker lost",
     "released": "Handed back",
 }
+# The product page shows the statements that really run, with the part that matters marked.
+SHOWN_SQL = {
+    "save": ("relayq.webhooks", "insert_event", "ON CONFLICT (idempotency_key) DO NOTHING"),
+    "lease": ("relayq.queue", "claim", "FOR UPDATE SKIP LOCKED"),
+    "fence": ("relayq.queue", "complete", "fence = %(fence)s"),
+}
 HEADERS = {
     # Whatever a template bug lets through, no script runs that is not one of our files.
     "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self';"
     " font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self';"
     " base-uri 'none'; frame-ancestors 'none'",
-    "referrer-policy": "no-referrer",
+    # Not "no-referrer": with that, browsers send "Origin: null" with our own forms.
+    "referrer-policy": "same-origin",
     "x-content-type-options": "nosniff",
     "cache-control": "no-store",
 }
@@ -76,10 +98,14 @@ def headline(counts: Counts) -> tuple[str, str]:
             " Fix the receiver, then replay them.",
         )
     if counts.ready or counts.running:
-        return "Every event is delivered or on its way", ""
+        advice = ""
+        if counts.oldest_waiting >= SLOW:
+            waited = duration(counts.oldest_waiting)
+            advice = f"Some are waiting for a free worker, the oldest for {waited}."
+        return "Every event is delivered or on its way", advice
     if counts.succeeded or counts.cancelled:
         return "Every event has been delivered", ""
-    return "No events yet", "Register an endpoint and send the first one through the API."
+    return "No events yet", "Add a receiver and send it a test."
 
 
 # --- Sessions ----------------------------------------------------------------
@@ -125,11 +151,12 @@ def ago(moment: datetime) -> str:
     return "just now" if seconds < 1 else f"{duration(round(seconds))} ago"
 
 
-def explain(job: dict[str, Any]) -> str:
+def explain(job: dict[str, Any], accepted: datetime) -> str:
     """Why a delivery is where it is, and what happens next."""
     state, attempt, most = job["state"], job["attempt"], job["max_attempts"]
     if state == "succeeded":
-        return f"Delivered on attempt {attempt}."
+        took = duration((job["finished_at"] - accepted).total_seconds())
+        return f"Delivered on attempt {attempt}, {took} after relayq accepted it."
     if state == "running":
         return f"A worker is sending it now. This is attempt {attempt} of {most}."
     if state == "dead":
@@ -137,11 +164,31 @@ def explain(job: dict[str, Any]) -> str:
     if state == "cancelled":
         return "Cancelled before it was delivered."
     wait = (job["run_at"] - datetime.now(UTC)).total_seconds()
+    if wait <= -SLOW:
+        return "Still waiting for a free worker. Check that one is running."
     if wait <= 0:
         return "Waiting for a free worker."
     if attempt == 0:
         return f"The first attempt is in {duration(wait)}."
     return f"Attempt {attempt} of {most} failed. The next one is in {duration(wait)}."
+
+
+def verdict(deliveries: list[dict[str, Any]]) -> str:
+    """The answer to the question that somebody who sends a test has."""
+    states = {d["state"] for d in deliveries}
+    if states == {"succeeded"}:
+        return "It works"
+    if not states or states & {"dead", "cancelled"}:
+        return "The test was not delivered"
+    if any(d["state"] == "ready" and d["attempt"] for d in deliveries):
+        return "Not delivered yet"
+    return "Sending your test"
+
+
+def shown_sql(name: str) -> tuple[str, str, str]:
+    """A statement of ours in three pieces: before, in and after the part to mark."""
+    package, query, marked = SHOWN_SQL[name]
+    return load_queries(package)[query].strip().partition(marked)
 
 
 def worker_name(name: str) -> str:
@@ -153,11 +200,15 @@ def worker_name(name: str) -> str:
 # --- Pages -------------------------------------------------------------------
 
 
-def dashboard(pool: AsyncConnectionPool, api_key: str, *, public: bool, read_body) -> APIRouter:
+def dashboard(
+    pool: AsyncConnectionPool, api_key: str, *, public: bool, read_body, register
+) -> APIRouter:
     router = APIRouter(include_in_schema=False)
     templates = Jinja2Templates(HERE / "templates")
     templates.env.filters |= {"ago": ago, "duration": duration, "worker": worker_name}
     templates.env.globals |= {"STATES": STATE_NAMES, "OUTCOMES": OUTCOME_NAMES, "explain": explain}
+    templates.env.globals |= {"ABOUT": ABOUT, "SOURCE": SOURCE, "TEST": TEST}
+    templates.env.globals |= {"verdict": verdict}
     board = _Board(pool)
 
     def signed_in(request: Request) -> bool:
@@ -187,6 +238,10 @@ def dashboard(pool: AsyncConnectionPool, api_key: str, *, public: bool, read_bod
         if not signed_in(request):
             raise HTTPException(401, "sign in first")
 
+    async def field(request: Request, name: str) -> str:
+        form = parse_qs((await read_body(request)).decode(errors="replace"))
+        return form.get(name, [""])[0]
+
     async def parts(private: bool) -> dict[str, Any]:
         data = await board.look()
         context = {
@@ -194,18 +249,30 @@ def dashboard(pool: AsyncConnectionPool, api_key: str, *, public: bool, read_bod
             "headline": headline(data["counts"]),
             "attempts": [_visible(row, private) for row in data["attempts"]],
             "dead": [_visible(row, private) for row in data["dead"]],
+            "receivers": [_visible(row, private) for row in data["receivers"]],
+            "last_delivery": data["last_delivery"],
             "signed_in": private,
         }
         return {
             "now": data["now"],
+            "testable": [row["id"] for row in data["receivers"] if row["enabled"]],
             "track": [_on_track(_visible(row, private)) for row in data["track"]],
             "html": {
                 name: templates.get_template(f"_{name}.html").render(context)
-                for name in ("summary", "attempts", "dead")
+                for name in ("summary", "attempts", "receivers", "dead")
             },
         }
 
+    sql = {name: shown_sql(name) for name in SHOWN_SQL}
+
     @router.get("/")
+    async def home(request: Request) -> HTMLResponse:
+        """The board for whoever works here, and what relayq is for everybody else."""
+        if signed_in(request):
+            return await show_board(request, True)
+        return page(request, "welcome.html", sql=sql)
+
+    @router.get("/live")
     async def show_board(request: Request, private: Private) -> HTMLResponse:
         return page(request, "board.html", parts=await parts(private))
 
@@ -251,10 +318,32 @@ def dashboard(pool: AsyncConnectionPool, api_key: str, *, public: bool, read_bod
             # False means that somebody else was faster, which is fine.
             await queue.replay(conn, job_id)
         board.forget()
-        back = parse_qs((await read_body(request)).decode(errors="replace")).get("event", [""])[0]
+        back = await field(request, "event")
         return RedirectResponse(
             f"/events/{back}" if re.fullmatch(r"evt_\w+", back, re.ASCII) else "/#gave-up", 303
         )
+
+    @router.post("/endpoints", dependencies=[Depends(operator)])
+    async def add_receiver(request: Request) -> HTMLResponse:
+        url = (await field(request, "url")).strip()
+        try:
+            endpoint = await register(url)
+        except UnsafeTarget as e:
+            return page(request, "receiver.html", 422, url=url, problem=str(e))
+        board.forget()
+        return page(request, "receiver.html", 201, endpoint=endpoint)
+
+    @router.post("/endpoints/{endpoint_id}/test", dependencies=[Depends(operator)])
+    async def send_test(endpoint_id: int) -> RedirectResponse:
+        """A real event, stored, signed and sent like any other, but to one receiver only."""
+        async with pool.connection() as conn:
+            if not await fetch(conn, "can_receive", id=endpoint_id):
+                raise HTTPException(404, "no such receiver, or it is turned off")
+            event = await store.create_event(
+                conn, type=TEST, payload=TEST_PAYLOAD, only=endpoint_id
+            )
+        board.forget()
+        return RedirectResponse(f"/events/{event.id}", 303)
 
     @router.get("/login")
     async def login_page(request: Request) -> Response:
@@ -264,8 +353,7 @@ def dashboard(pool: AsyncConnectionPool, api_key: str, *, public: bool, read_bod
 
     @router.post("/login")
     async def login(request: Request) -> Response:
-        form = parse_qs((await read_body(request)).decode(errors="replace"))
-        given = form.get("key", [""])[0]
+        given = await field(request, "key")
         if not hmac.compare_digest(given.encode(), api_key.encode()):
             return page(request, "login.html", 401, wrong=True)
         answer = RedirectResponse("/", 303)
@@ -311,10 +399,13 @@ class _Board:
         async with self._pool.connection() as conn:
             counts = {row["state"]: row["number"] for row in await fetch(conn, "job_counts")}
             [oldest] = await fetch(conn, "oldest_ready")
+            [last] = await fetch(conn, "last_delivery", attempts=200)
             data = {
                 "track": await fetch(conn, "track", seconds=TRACK_SECONDS),
                 "attempts": await fetch(conn, "recent_attempts", limit=12),
                 "dead": await fetch(conn, "dead_jobs", limit=20),
+                "receivers": await fetch(conn, "receivers", attempts=200, limit=20),
+                "last_delivery": last["at"],
                 "counts": Counts(**counts, oldest_waiting=oldest["age"]),
             }
             # Read last, so that nothing on the board is later than "now".
@@ -329,7 +420,7 @@ def _visible(row: dict[str, Any], private: bool) -> dict[str, Any]:
     hidden = dict(row)
     if hidden.get("url"):
         hidden["url"] = urlsplit(hidden["url"]).hostname
-    for field in ("error", "last_error"):
+    for field in ("error", "last_error", "disabled_reason"):
         if hidden.get(field):
             hidden[field] = hidden[field].partition(":")[0]
     return hidden
