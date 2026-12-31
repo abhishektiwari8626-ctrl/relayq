@@ -1,9 +1,11 @@
 """The numbers of SPEC.md section 9, read the way Prometheus reads them."""
 
+import asyncio
 import contextlib
 import socket
 
 import httpx
+import psycopg
 import pytest
 from prometheus_client import REGISTRY
 from prometheus_client.parser import text_string_to_metric_families
@@ -48,6 +50,23 @@ async def test_api_reports_the_state_of_the_queue_without_a_key(dsn, conn):
     assert found["oldest_ready_age_seconds",] == pytest.approx(40, abs=5)
     assert only_later["oldest_ready_age_seconds",] == 0
     assert ("dead_tuples", "jobs") in found
+
+
+async def test_a_forgotten_transaction_shows_up(dsn, conn):
+    name = "oldest_transaction_age_seconds"
+    async with api(dsn, key=None) as client:
+
+        async def age():
+            return samples((await client.get("/metrics")).text)[name,]
+
+        assert await age() == 0
+        async with await psycopg.AsyncConnection.connect(dsn) as forgotten:
+            await forgotten.execute("SELECT count(*) FROM jobs")
+            await asyncio.sleep(0.3)  # makes it old, does not wait for anything
+            assert 0.3 <= await age() < 20
+            await forgotten.rollback()
+            # The connection is still open, but no longer in anybody's way.
+            assert await age() == 0
 
 
 def counted(name):

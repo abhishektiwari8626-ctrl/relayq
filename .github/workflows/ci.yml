@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch: # on main: deploys again
 
 permissions:
   contents: read
@@ -28,7 +29,7 @@ jobs:
       # The same PostgreSQL as on a developer's machine.
       - run: docker compose up -d --wait
       # One test kills a worker and reads the dashboard in a real browser.
-      - run: uv run playwright install --with-deps --only-shell chromium
+      - run: uv run playwright install --only-shell chromium
       - run: uv run pytest
 
   chaos:
@@ -42,3 +43,78 @@ jobs:
       - run: uv sync --locked
       # A shorter run than the full test. Every CI run tries a new seed and prints it.
       - run: uv run python -m chaos.run --jobs 3000 --seconds 8 --seed ${{ github.run_number }}
+
+  # Starts the production setup and deploys over it while webhooks are being delivered.
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - run: uv run python deploy/rehearse.py
+
+  # Needs no AWS account: the tests use a stand-in for it.
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: deploy/terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: 1.15.9
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      - run: terraform test
+
+  deploy:
+    needs: [test, chaos, rehearsal, terraform]
+    # Skipped until deploy/README.md has been followed.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_DEPLOY_ROLE != ''
+    runs-on: ubuntu-24.04-arm # the server has an ARM processor as well
+    timeout-minutes: 15
+    # One at a time, and never stop one half way.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # to ask GitHub for the token that AWS checks. No keys are stored.
+    env:
+      IMAGE: ${{ vars.AWS_REPOSITORY }}:${{ github.sha }}
+      REPOSITORY: ${{ vars.AWS_REPOSITORY }}
+      INSTANCE: ${{ vars.AWS_INSTANCE }}
+    steps:
+      # This job can change the server, so its actions are pinned to exact commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Build and push the image
+        run: |
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${REPOSITORY%%/*}"
+          # Images are never overwritten. Deploying a commit again uses the one that exists.
+          if ! docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            docker build --tag "$IMAGE" .
+            docker push "$IMAGE"
+          fi
+      - name: Deploy
+        run: |
+          id=$(aws ssm send-command --document-name relayq-deploy --instance-ids "$INSTANCE" \
+            --parameters "commit=$GITHUB_SHA" --query Command.CommandId --output text)
+          status=Pending
+          while [[ $status =~ ^(Pending|InProgress|Delayed)$ ]]; do
+            sleep 5
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+              --query Status --output text)
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          [ "$status" = Success ]
