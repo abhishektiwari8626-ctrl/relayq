@@ -115,11 +115,17 @@ queue only gets slower, until it cannot keep up.
 
 | 800 jobs per second for one minute, 4 consumers | Median claim, first 10 s | Median claim, last 10 s | Most dead rows | Jobs waiting at the end |
 |---|---|---|---|---|
-| Healthy | 0.3 ms | 0.3 ms | 6,430 | 1 |
-| One transaction left open | 0.8 ms | 5.9 ms | 90,549 | 2,686 |
-| Left open, 10 s timeout | 0.5 ms | 0.3 ms | 13,622 | 1 |
-| Left open on a replica | 0.3 ms | 0.3 ms | 6,434 | 4 |
-| On a replica with feedback | 0.8 ms | 6.0 ms | 89,760 | 2,828 |
+| Healthy | 0.7 ms | 0.5 ms | 6,450 | 3 |
+| One transaction left open | 1.4 ms | 13.4 ms | 57,993 | 18,944 |
+| Left open, 10 s timeout | 1.0 ms | 0.8 ms | 13,207 | 2 |
+| Left open on a replica | 0.6 ms | 0.6 ms | 6,455 | 1 |
+| On a replica with feedback | 1.7 ms | 11.6 ms | 61,704 | 16,983 |
+
+Sharing the workers fairly between receivers has a price here. Before that, a claim took 0.3 ms
+instead of 0.5 when all was well, and 5.9 ms instead of 13.4 with the forgotten transaction.
+What it buys: with one receiver that never answers, 95% of the deliveries to a healthy one
+still arrived within 0.54 seconds. Without it, that was 12.6 seconds. (Two workers on one
+laptop, three events per second, one run each.)
 
 What protects this queue:
 

@@ -113,7 +113,7 @@ it. "Customers" is where you add customers and make new keys for them.
 
 `/live` shows what every worker is doing, and so does `/` once you are signed in. Everybody
 else gets a page there that says what relayq is, with a simulation in which they can crash
-workers. A yellow bar is a running job, and the thin line after
+workers. A blue bar is a running job, and the thin line after
 "now" is the time the worker has left to renew its lease. Click a bar to see the event, its
 payload and every attempt. Deliveries that gave up have a Replay button.
 
